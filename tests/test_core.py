@@ -348,5 +348,83 @@ class TestRemoteCoreIntegration(unittest.TestCase):
                 core.stop()
 
 
+class TestWebPortal(unittest.TestCase):
+    def test_portal_html_and_routes(self):
+        from yio_revival.backends.web_portal import PORTAL_HTML, WebPortalServer
+
+        self.assertIn("YIO Remote v1", PORTAL_HTML)
+        self.assertIn("/api/ytmusic/login", PORTAL_HTML)
+        self.assertIn("/api/config/export", PORTAL_HTML)
+
+        try:
+            from aiohttp.test_utils import TestClient, TestServer
+        except ImportError:
+            self.skipTest("aiohttp not installed in test environment")
+
+        async def _exercise():
+            with tempfile.TemporaryDirectory() as tmp:
+                cfg_dir = Path(tmp)
+                cfg, cfg_path = AppConfig.load(cfg_dir)
+                repo_apps = Path(__file__).resolve().parents[1] / "apps"
+                core = RemoteCore(
+                    config=cfg,
+                    config_path=cfg_path,
+                    app_dirs=[repo_apps],
+                    mock_hw=True,
+                    mock_hue=True,
+                    mock_tv=True,
+                    enable_web_notes=False,
+                )
+                await core.hue.start()
+                await core.tv.start()
+                await core.heos.start()
+
+                app = WebPortalServer(core).build_app()
+                async with TestClient(TestServer(app)) as client:
+                    # SPA routes
+                    for path in ("/", "/ytmusic", "/connections", "/settings", "/apps", "/notes", "/system"):
+                        resp = await client.get(path)
+                        self.assertEqual(resp.status, 200)
+
+                    # Live state
+                    st = await (await client.get("/api/state")).json()
+                    self.assertEqual(len(st["localApps"]), 12)
+
+                    # Update setting
+                    r = await (await client.post("/api/settings", json={"section": "ui", "key": "weather_city", "value": "Silvolde"})).json()
+                    self.assertTrue(r["ok"])
+                    self.assertEqual(r["state"]["settings"]["weatherCity"], "Silvolde")
+
+                    # YouTube Music login + cast via Web Console
+                    r_login = await (await client.post("/api/ytmusic/login", json={"account": "demitry@nl", "credential": "SAPISID=abc"})).json()
+                    self.assertTrue(r_login["ok"])
+                    self.assertTrue(r_login["state"]["heos"]["loggedIn"])
+
+                    r_cast = await (await client.post("/api/ytmusic/cast", json={"track_id": "ytm_1"})).json()
+                    self.assertTrue(r_cast["ok"])
+                    self.assertTrue(r_cast["state"]["media"]["active"])
+
+                    # Apps hide/reorder via Web Console
+                    r_hide = await (await client.post("/api/apps/toggle-hidden", json={"id": "dice"})).json()
+                    self.assertEqual(len(r_hide["state"]["visibleLocalApps"]), 11)
+
+                    # Notes via Web Console
+                    notes = await (await client.post("/api/notes", json={"text": "Buy Hue strip"})).json()
+                    self.assertEqual(notes[0]["text"], "Buy Hue strip")
+
+                    # Export & Import config
+                    exp = await client.get("/api/config/export")
+                    self.assertEqual(exp.status, 200)
+                    exported = await exp.json()
+                    self.assertEqual(exported["ui"]["weather_city"], "Silvolde")
+
+                    exported["ui"]["accent_hex"] = "#fb7185"
+                    imp = await (await client.post("/api/config/import", json=exported)).json()
+                    self.assertTrue(imp["ok"])
+                    self.assertEqual(imp["state"]["settings"]["accentHex"], "#fb7185")
+
+        asyncio.run(_exercise())
+
+
 if __name__ == "__main__":
     unittest.main()

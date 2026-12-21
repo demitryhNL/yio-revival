@@ -20,6 +20,7 @@ from yio_revival.backends.local_services import (
     read_system_telemetry,
 )
 from yio_revival.backends.tv_client import AndroidTvRemoteV2Client, BaseTvClient, MockTvClient
+from yio_revival.backends.web_portal import WebPortalServer
 from yio_revival.config import WEATHER_CITIES, AppConfig
 from yio_revival.hw.yio_hardware import BaseHardware, ButtonEvent, create_hardware
 from yio_revival.models import ANDROID_TV_APPS, BatteryState
@@ -89,6 +90,7 @@ class RemoteCore:
             mock=mock_hue and mock_tv,
         )
         self.wifi = WifiService(mock=mock_hw)
+        self.web_portal = WebPortalServer(self)
         self.sys_info: dict[str, Any] = read_system_telemetry()
         self.active_ambience: str = ""
         self.ambience_remaining_sec: int = 0
@@ -136,7 +138,7 @@ class RemoteCore:
         if self.config.ui.daily_wallpaper:
             tasks.append(self.wallpaper.refresh(0))
         if self.enable_web_notes:
-            tasks.append(self.notes.start_web_editor(port=8080))
+            tasks.append(self.web_portal.start(port=8080))
         await asyncio.gather(*tasks)
         self._sleep_task = self._loop.create_task(self._idle_sleep_watchdog())
         self._notify_ui()
@@ -163,7 +165,7 @@ class RemoteCore:
             task.cancel()
         if pending:
             await asyncio.gather(*pending, return_exceptions=True)
-        await asyncio.gather(self.hue.stop(), self.tv.stop(), self.heos.stop(), self.notes.stop_web_editor())
+        await asyncio.gather(self.hue.stop(), self.tv.stop(), self.heos.stop(), self.web_portal.stop())
         self.hw.stop()
 
     def submit(self, coro) -> None:
@@ -319,9 +321,9 @@ class RemoteCore:
                 self.submit(self.weather.refresh())
             elif key == "notes_web_editor":
                 if value:
-                    self.submit(self.notes.start_web_editor(port=8080))
+                    self.submit(self.web_portal.start(port=8080))
                 else:
-                    self.submit(self.notes.stop_web_editor())
+                    self.submit(self.web_portal.stop())
 
         self.config.save(self.config_path)
         self._notify_ui()

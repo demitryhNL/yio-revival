@@ -1522,7 +1522,7 @@ Window {
                                 Text { text: "Local Services & Hardware"; color: "#ffffff"; font.pixelSize: 16; font.weight: Font.DemiBold }
                                 RowLayout {
                                     Layout.fillWidth: true
-                                    Text { text: "Notes Web Editor (:8080/notes)"; color: "#e2e8f0"; font.pixelSize: 14 }
+                                    Text { text: "Web Management Portal (:8080)"; color: "#e2e8f0"; font.pixelSize: 14 }
                                     Item { Layout.fillWidth: true }
                                     Switch {
                                         checked: root.cfg.notesWebEditor !== false

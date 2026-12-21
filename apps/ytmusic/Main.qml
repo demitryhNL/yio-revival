@@ -272,7 +272,7 @@ Item {
             }
 
             Text {
-                text: "Tap a field to pop up the QWERTY keyboard. Stored locally in ~/.config/yio-revival/ytmusic_auth.json (0600)."
+                text: "Tap a field for the QWERTY keyboard, or open http://" + ((bridge.state.sysInfo && bridge.state.sysInfo.ipAddr) || "yio.local") + ":8080/ytmusic on your phone/PC to paste your Cookie."
                 color: "#94a3b8"
                 font.pixelSize: 12
                 wrapMode: Text.WordWrap
