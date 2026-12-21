@@ -33,6 +33,13 @@ class TvConfig:
 
 
 @dataclass
+class HeosConfig:
+    host: str = ""
+    player_id: int = 0
+    player_name: str = "HEOS Speaker"
+
+
+@dataclass
 class HardwareConfig:
     auto_brightness: bool = True
     manual_brightness: int = 80
@@ -53,19 +60,23 @@ class HardwareConfig:
 @dataclass
 class UiConfig:
     accent_hex: str = "#38bdf8"
-    default_tab: int = 0             # 0=Lights, 1=TV, 2=Apps
+    default_tab: int = 0             # 0=Home, 1=Lights, 2=TV, 3=Apps
     clock_24h: bool = True
     temp_unit: str = "C"             # C | F
     weather_city: str = "Doetinchem"
     weather_lat: float = 51.9650
     weather_lon: float = 6.2889
+    daily_wallpaper: bool = True
     notes_web_editor: bool = True
+    app_order: list[str] = field(default_factory=list)
+    hidden_apps: list[str] = field(default_factory=list)
 
 
 @dataclass
 class AppConfig:
     hue: HueConfig = field(default_factory=HueConfig)
     tv: TvConfig = field(default_factory=TvConfig)
+    heos: HeosConfig = field(default_factory=HeosConfig)
     hardware: HardwareConfig = field(default_factory=HardwareConfig)
     ui: UiConfig = field(default_factory=UiConfig)
 
@@ -91,6 +102,7 @@ class AppConfig:
         for section_name, section_obj in (
             ("hue", self.hue),
             ("tv", self.tv),
+            ("heos", self.heos),
             ("hardware", self.hardware),
             ("ui", self.ui),
         ):
@@ -101,7 +113,7 @@ class AppConfig:
                         setattr(section_obj, k, v)
 
     def reset_preferences(self) -> None:
-        """Reset display, button, power, and UI settings while keeping Hue/TV pairing."""
+        """Reset display, button, power, and UI settings while keeping Hue/TV/HEOS pairing."""
         self.hardware = HardwareConfig()
         self.ui = UiConfig()
         self.hue.primary_room_name = "Living Room"

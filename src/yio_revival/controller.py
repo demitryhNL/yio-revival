@@ -10,8 +10,15 @@ from pathlib import Path
 from typing import Any
 
 from yio_revival.apps_loader import discover_local_apps
+from yio_revival.backends.heos_client import BaseHeosClient, HeosClient, MockHeosClient
 from yio_revival.backends.hue_client import BaseHueClient, HueClipV2Client, MockHueClient
-from yio_revival.backends.local_services import NotesStore, WeatherService, WifiService, read_system_telemetry
+from yio_revival.backends.local_services import (
+    DailyWallpaperService,
+    NotesStore,
+    WeatherService,
+    WifiService,
+    read_system_telemetry,
+)
 from yio_revival.backends.tv_client import AndroidTvRemoteV2Client, BaseTvClient, MockTvClient
 from yio_revival.config import WEATHER_CITIES, AppConfig
 from yio_revival.hw.yio_hardware import BaseHardware, ButtonEvent, create_hardware
@@ -21,7 +28,7 @@ log = logging.getLogger(__name__)
 
 
 class RemoteCore:
-    """Headless orchestrator (testable without Qt!) for Hue, Android TV, Hardware, and Local Apps."""
+    """Headless orchestrator (testable without Qt!) for Hue, Android TV, HEOS, Hardware, and Local Apps."""
 
     def __init__(
         self,
@@ -59,12 +66,25 @@ class RemoteCore:
                 name=config.tv.name,
             )
         )
+        self.heos: BaseHeosClient = (
+            MockHeosClient()
+            if (mock_hue and mock_tv)
+            else HeosClient(
+                host=config.heos.host,
+                player_id=config.heos.player_id,
+                player_name=config.heos.player_name,
+            )
+        )
 
         self.notes = NotesStore(config_path.parent / "notes.json")
         self.weather = WeatherService(
             latitude=config.ui.weather_lat,
             longitude=config.ui.weather_lon,
             city=config.ui.weather_city,
+            mock=mock_hue and mock_tv,
+        )
+        self.wallpaper = DailyWallpaperService(
+            cache_dir=config_path.parent / "wallpapers",
             mock=mock_hue and mock_tv,
         )
         self.wifi = WifiService(mock=mock_hw)
@@ -90,6 +110,7 @@ class RemoteCore:
         self.hw.on_ambient_light = self._on_ambient_light
         self.hue.on_state_changed = self._notify_ui
         self.tv.on_state_changed = self._notify_ui
+        self.heos.on_state_changed = self._notify_ui
         self.notes.on_changed = self._notify_ui
 
     def set_ui_callback(self, cb) -> None:
@@ -110,7 +131,9 @@ class RemoteCore:
 
     async def _async_start(self) -> None:
         self.hw.start(self._loop)
-        tasks = [self.hue.start(), self.tv.start(), self.weather.refresh()]
+        tasks = [self.hue.start(), self.tv.start(), self.heos.start(), self.weather.refresh()]
+        if self.config.ui.daily_wallpaper:
+            tasks.append(self.wallpaper.refresh(0))
         if self.enable_web_notes:
             tasks.append(self.notes.start_web_editor(port=8080))
         await asyncio.gather(*tasks)
@@ -139,7 +162,7 @@ class RemoteCore:
             task.cancel()
         if pending:
             await asyncio.gather(*pending, return_exceptions=True)
-        await asyncio.gather(self.hue.stop(), self.tv.stop(), self.notes.stop_web_editor())
+        await asyncio.gather(self.hue.stop(), self.tv.stop(), self.heos.stop(), self.notes.stop_web_editor())
         self.hw.stop()
 
     def submit(self, coro) -> None:
@@ -452,8 +475,206 @@ class RemoteCore:
 
         self.submit(_task())
 
+    # --- Daily Cloud Wallpaper, HEOS / YouTube Music, and App Ordering/Hiding ---
+    def refresh_wallpaper(self, day_offset: int = 0) -> None:
+        async def _task() -> None:
+            await self.wallpaper.refresh(day_offset)
+            self._notify_ui()
+
+        self.submit(_task())
+
+    def discover_heos(self) -> None:
+        async def _task() -> None:
+            ip = await self.heos.discover_heos()
+            if ip:
+                self.config.heos.host = ip
+                await self.heos.refresh_players()
+                self.config.heos.player_id = self.heos.state.active_pid
+                self.config.heos.player_name = self.heos.state.active_player_name
+                self.config.save(self.config_path)
+                self.status_message = f"Connected HEOS speaker: {self.heos.state.active_player_name} ({ip})"
+            else:
+                self.status_message = "No HEOS speaker auto-found; enter HEOS IP manually"
+            self._notify_ui()
+
+        self.submit(_task())
+
+    def connect_heos(self, host: str) -> None:
+        async def _task() -> None:
+            clean = host.strip()
+            self.heos.state.host = clean
+            self.config.heos.host = clean
+            players = await self.heos.refresh_players()
+            if players:
+                self.config.heos.player_id = self.heos.state.active_pid
+                self.config.heos.player_name = self.heos.state.active_player_name
+                self.config.save(self.config_path)
+                self.status_message = f"HEOS connected: {self.heos.state.active_player_name}"
+            else:
+                self.status_message = f"Could not reach HEOS at {clean}:1255"
+            self._notify_ui()
+
+        self.submit(_task())
+
+    def select_heos_player(self, pid: int) -> None:
+        async def _task() -> None:
+            await self.heos.select_player(pid)
+            self.config.heos.player_id = self.heos.state.active_pid
+            self.config.heos.player_name = self.heos.state.active_player_name
+            self.config.save(self.config_path)
+            self._notify_ui()
+
+        self.submit(_task())
+
+    def search_ytmusic(self, query: str) -> None:
+        async def _task() -> None:
+            self.status_message = f"Searching YouTube Music: {query}..."
+            self._notify_ui()
+            await self.heos.search_ytmusic(query)
+            self.status_message = ""
+            self._notify_ui()
+
+        self.submit(_task())
+
+    def cast_ytmusic(self, track_id: str) -> None:
+        track = next((t for t in self.heos.state.search_results if t.get("id") == track_id), None)
+        if not track:
+            return
+
+        async def _task() -> None:
+            self.status_message = f"Casting '{track.get('title', '')}' to HEOS..."
+            self._notify_ui()
+            _, msg = await self.heos.cast_track(track)
+            self.status_message = msg
+            self._notify_ui()
+
+        self.submit(_task())
+
+    def media_action(self, action: str) -> None:
+        """Control whichever media source is currently active (HEOS Music or Android TV)."""
+        self.touch_activity()
+        heos_active = self.heos.state.play_state in ("play", "pause") and bool(self.heos.state.title)
+        if heos_active:
+            if action == "play_pause":
+                nxt = "pause" if self.heos.state.play_state == "play" else "play"
+                self.submit(self.heos.set_play_state(nxt))
+            elif action == "stop":
+                self.submit(self.heos.set_play_state("stop"))
+            elif action == "next":
+                self.submit(self.heos.next_track())
+            elif action == "prev":
+                self.submit(self.heos.prev_track())
+            elif action == "vol_up":
+                self.submit(self.heos.set_volume(self.heos.state.volume + 5))
+            elif action == "vol_down":
+                self.submit(self.heos.set_volume(self.heos.state.volume - 5))
+            return
+
+        # Fallback to Android TV playback control
+        tv_map = {
+            "play_pause": "MEDIA_PLAY_PAUSE",
+            "stop": "HOME",
+            "next": "MEDIA_NEXT",
+            "prev": "MEDIA_PREVIOUS",
+            "vol_up": "VOLUME_UP",
+            "vol_down": "VOLUME_DOWN",
+        }
+        if action in tv_map:
+            self.submit(self.tv.send_key(tv_map[action]))
+
+    def _ordered_local_apps(self):
+        by_id = {a.id: a for a in self.local_apps}
+        order = [aid for aid in self.config.ui.app_order if aid in by_id]
+        for a in self.local_apps:
+            if a.id not in order:
+                order.append(a.id)
+        return [by_id[aid] for aid in order]
+
+    def move_app(self, app_id: str, delta: int) -> None:
+        self.touch_activity()
+        ids = [a.id for a in self._ordered_local_apps()]
+        if app_id not in ids:
+            return
+        idx = ids.index(app_id)
+        new_idx = max(0, min(len(ids) - 1, idx + int(delta)))
+        if new_idx != idx:
+            ids.insert(new_idx, ids.pop(idx))
+            self.config.ui.app_order = ids
+            self.config.save(self.config_path)
+            self._notify_ui()
+
+    def toggle_app_hidden(self, app_id: str) -> None:
+        self.touch_activity()
+        hidden = list(self.config.ui.hidden_apps)
+        if app_id in hidden:
+            hidden.remove(app_id)
+        else:
+            hidden.append(app_id)
+        self.config.ui.hidden_apps = hidden
+        self.config.save(self.config_path)
+        self._notify_ui()
+
+    def reset_app_layout(self) -> None:
+        self.touch_activity()
+        self.config.ui.app_order = []
+        self.config.ui.hidden_apps = []
+        self.config.save(self.config_path)
+        self.status_message = "Apps order & visibility reset"
+        self._notify_ui()
+
+    def _active_media_snapshot(self) -> dict[str, Any]:
+        # HEOS YouTube Music takes priority when playing/paused
+        if self.heos.state.play_state in ("play", "pause") and self.heos.state.title:
+            return {
+                "active": True,
+                "kind": "heos",
+                "title": self.heos.state.title,
+                "subtitle": f"{self.heos.state.artist} • {self.heos.state.active_player_name}",
+                "source": "YouTube Music → HEOS",
+                "playing": self.heos.state.play_state == "play",
+                "volume": self.heos.state.volume,
+                "accentHex": "#ef4444",
+            }
+        # Android TV media app active
+        if self.tv.state.power_on and self.tv.state.current_app not in ("", "Home", "Standby", "Settings"):
+            return {
+                "active": True,
+                "kind": "tv",
+                "title": self.tv.state.current_app,
+                "subtitle": f"Playing on {self.tv.state.name}",
+                "source": "Android TV",
+                "playing": True,
+                "volume": self.tv.state.volume,
+                "accentHex": "#38bdf8",
+            }
+        return {
+            "active": False,
+            "kind": "",
+            "title": "",
+            "subtitle": "",
+            "source": "",
+            "playing": False,
+            "volume": 0,
+            "accentHex": "#38bdf8",
+        }
+
     def snapshot(self) -> dict[str, Any]:
         """Plain JSON-serializable state snapshot consumed directly by QML."""
+        hidden_set = set(self.config.ui.hidden_apps)
+        ordered_apps = [
+            {
+                "id": a.id,
+                "name": a.name,
+                "subtitle": a.subtitle,
+                "icon": a.icon,
+                "accentHex": a.accent_hex,
+                "status": a.status,
+                "entryQml": a.entry_qml,
+                "path": a.path,
+                "hidden": a.id in hidden_set,
+            }
+            for a in self._ordered_local_apps()
+        ]
         return {
             "hueConnected": self.hue.connected,
             "hueBridgeIp": self.hue.bridge_ip or self.config.hue.bridge_ip,
@@ -482,6 +703,9 @@ class RemoteCore:
             "tvMuted": self.tv.state.muted,
             "tvCurrentApp": self.tv.state.current_app,
             "tvApps": ANDROID_TV_APPS,
+            "heos": self.heos.as_dict(),
+            "media": self._active_media_snapshot(),
+            "wallpaper": self.wallpaper.data,
             "batteryPct": self.battery.soc_pct,
             "batteryCharging": self.battery.charging,
             "batteryVoltageMv": self.battery.voltage_mv,
@@ -509,6 +733,7 @@ class RemoteCore:
                 "clock24h": self.config.ui.clock_24h,
                 "tempUnit": self.config.ui.temp_unit,
                 "weatherCity": self.config.ui.weather_city,
+                "dailyWallpaper": self.config.ui.daily_wallpaper,
                 "notesWebEditor": self.config.ui.notes_web_editor,
             },
             "weatherCities": list(WEATHER_CITIES.keys()),
@@ -520,19 +745,8 @@ class RemoteCore:
             "sysInfo": self.sys_info,
             "activeAmbience": self.active_ambience,
             "ambienceRemainingSec": self.ambience_remaining_sec,
-            "localApps": [
-                {
-                    "id": a.id,
-                    "name": a.name,
-                    "subtitle": a.subtitle,
-                    "icon": a.icon,
-                    "accentHex": a.accent_hex,
-                    "status": a.status,
-                    "entryQml": a.entry_qml,
-                    "path": a.path,
-                }
-                for a in self.local_apps
-            ],
+            "localApps": ordered_apps,
+            "visibleLocalApps": [a for a in ordered_apps if not a["hidden"]],
         }
 
 
@@ -754,6 +968,67 @@ def build_qt_bridge(core: RemoteCore):
         @pyqtSlot(str)
         def systemAction(self, action: str) -> None:
             self._core.system_action(action)
+
+        @pyqtSlot(int)
+        def refreshWallpaper(self, day_offset: int) -> None:
+            self._core.touch_activity()
+            self._core.hw.haptic("click")
+            self._core.refresh_wallpaper(day_offset)
+
+        @pyqtSlot()
+        def discoverHeos(self) -> None:
+            self._core.touch_activity()
+            self._core.hw.haptic("click")
+            self._core.discover_heos()
+
+        @pyqtSlot(str)
+        def connectHeos(self, host: str) -> None:
+            self._core.touch_activity()
+            self._core.hw.haptic("bump")
+            self._core.connect_heos(host)
+
+        @pyqtSlot(int)
+        def selectHeosPlayer(self, pid: int) -> None:
+            self._core.touch_activity()
+            self._core.hw.haptic("click")
+            self._core.select_heos_player(pid)
+
+        @pyqtSlot(str)
+        def searchYtMusic(self, query: str) -> None:
+            self._core.touch_activity()
+            self._core.hw.haptic("click")
+            self._core.search_ytmusic(query)
+
+        @pyqtSlot(str)
+        def castYtMusic(self, track_id: str) -> None:
+            self._core.touch_activity()
+            self._core.hw.haptic("bump")
+            self._core.cast_ytmusic(track_id)
+
+        @pyqtSlot(int)
+        def setHeosVolume(self, level: int) -> None:
+            self._core.touch_activity()
+            self._core.submit(self._core.heos.set_volume(level))
+
+        @pyqtSlot(str)
+        def mediaAction(self, action: str) -> None:
+            self._core.hw.haptic("click")
+            self._core.media_action(action)
+
+        @pyqtSlot(str, int)
+        def moveApp(self, app_id: str, delta: int) -> None:
+            self._core.hw.haptic("click")
+            self._core.move_app(app_id, delta)
+
+        @pyqtSlot(str)
+        def toggleAppHidden(self, app_id: str) -> None:
+            self._core.hw.haptic("click")
+            self._core.toggle_app_hidden(app_id)
+
+        @pyqtSlot()
+        def resetAppLayout(self) -> None:
+            self._core.hw.haptic("bump")
+            self._core.reset_app_layout()
 
         @pyqtSlot(str, bool)
         def simulateButton(self, name: str, is_long: bool) -> None:

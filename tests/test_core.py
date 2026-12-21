@@ -13,7 +13,13 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from yio_revival.apps_loader import discover_local_apps
 from yio_revival.backends.hue_client import HueClipV2Client, MockHueClient
-from yio_revival.backends.local_services import NotesStore, WeatherService, WifiService, read_system_telemetry
+from yio_revival.backends.local_services import (
+    DailyWallpaperService,
+    NotesStore,
+    WeatherService,
+    WifiService,
+    read_system_telemetry,
+)
 from yio_revival.backends.tv_client import MockTvClient
 from yio_revival.config import AppConfig
 from yio_revival.controller import RemoteCore
@@ -22,6 +28,7 @@ from yio_revival.models import HueRoom, cie_xy_to_hex, hex_to_cie_xy, mirek_to_h
 
 
 EXPECTED_LOCAL_APPS = {
+    "ytmusic",
     "calculator",
     "notes",
     "timer",
@@ -220,7 +227,40 @@ class TestRemoteCoreIntegration(unittest.TestCase):
                 self.assertTrue(snap["hueConnected"])
                 self.assertTrue(snap["tvConnected"])
                 self.assertEqual(len(snap["rooms"]), 4)
-                self.assertEqual(len(snap["localApps"]), 11)
+                self.assertEqual(len(snap["localApps"]), 12)
+                self.assertFalse(snap["media"]["active"])  # Hidden when idle
+                self.assertTrue(bool(snap["wallpaper"]["title"]))
+
+                # Daily cloud wallpaper cycling
+                first_wp = snap["wallpaper"]["title"]
+                core.refresh_wallpaper(1)
+                time.sleep(0.1)
+                self.assertNotEqual(core.snapshot()["wallpaper"]["title"], first_wp)
+
+                # YouTube Music -> HEOS cast activates Home conditional mini media player
+                core.cast_ytmusic("ytm_1")
+                time.sleep(0.1)
+                media_on = core.snapshot()["media"]
+                self.assertTrue(media_on["active"])
+                self.assertEqual(media_on["kind"], "heos")
+                self.assertTrue(media_on["playing"])
+
+                # Stop media hides mini media player again
+                core.media_action("stop")
+                time.sleep(0.1)
+                self.assertFalse(core.snapshot()["media"]["active"])
+
+                # Hide & reorder apps in Apps menu
+                first_app_id = core.snapshot()["localApps"][0]["id"]
+                second_app_id = core.snapshot()["localApps"][1]["id"]
+                core.move_app(second_app_id, -1)
+                self.assertEqual(core.snapshot()["localApps"][0]["id"], second_app_id)
+                self.assertEqual(core.snapshot()["localApps"][1]["id"], first_app_id)
+
+                core.toggle_app_hidden("dice")
+                self.assertEqual(len(core.snapshot()["visibleLocalApps"]), 11)
+                core.reset_app_layout()
+                self.assertEqual(len(core.snapshot()["visibleLocalApps"]), 12)
 
                 # Simulate physical button: long-press Mute toggles Living Room light
                 living_before = snap["rooms"][0]["on"]

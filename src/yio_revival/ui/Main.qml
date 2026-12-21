@@ -18,6 +18,7 @@ Window {
         }
     }
     property string settingsSection: "network" // network | display | buttons | style | system
+    property bool editAppsMode: false
     property var cfg: bridge.state.settings || ({})
     property color accentColor: (cfg && cfg.accentHex) ? cfg.accentHex : "#38bdf8"
     property var activeRoom: null
@@ -30,6 +31,7 @@ Window {
     property string selectedWifiSsid: ""
     property string wifiPassword: ""
     property string clockText: Qt.formatTime(new Date(), (cfg && cfg.clock24h === false) ? "h:mm AP" : "HH:mm")
+    property string dateText: Qt.formatDate(new Date(), "ddd, d MMM")
 
     readonly property var colorSwatches: [
         "#ff9d3b", "#ffbd59", "#ffe1a8", "#f5f7ff", "#64a8ff", "#b57cff",
@@ -135,12 +137,257 @@ Window {
             clip: true
 
             // -----------------------------------------------------------------
-            // TAB 0: LIGHTS (Google Home style rounded drag-to-dim pills)
+            // TAB 0: HOME (Daily Cloud Wallpaper + Conditional Mini Media Player)
+            // -----------------------------------------------------------------
+            Item {
+                anchors.fill: parent
+                visible: root.currentTab === 0
+
+                // Fallback scenic gradient behind daily cloud wallpaper
+                Rectangle {
+                    anchors.fill: parent
+                    gradient: Gradient {
+                        GradientStop { position: 0.0; color: "#15233b" }
+                        GradientStop { position: 0.55; color: "#1b1d33" }
+                        GradientStop { position: 1.0; color: "#0e1015" }
+                    }
+                }
+
+                // Daily cloud wallpaper downloaded & cached locally per day
+                Image {
+                    anchors.fill: parent
+                    fillMode: Image.PreserveAspectCrop
+                    visible: (root.cfg.dailyWallpaper !== false) && bridge.state.wallpaper && (bridge.state.wallpaper.localPath || "").length > 0
+                    source: (bridge.state.wallpaper && bridge.state.wallpaper.localPath) ? ("file://" + bridge.state.wallpaper.localPath) : ""
+                }
+
+                // Dark glass readability scrim
+                Rectangle {
+                    anchors.fill: parent
+                    gradient: Gradient {
+                        GradientStop { position: 0.0; color: "#550b0e14" }
+                        GradientStop { position: 0.45; color: "#770e1118" }
+                        GradientStop { position: 1.0; color: "#ee0e1015" }
+                    }
+                }
+
+                ColumnLayout {
+                    anchors.fill: parent
+                    anchors.margins: 18
+                    spacing: 14
+
+                    // Cloud wallpaper attribution pill + cycle button
+                    RowLayout {
+                        Layout.fillWidth: true
+                        Rectangle {
+                            Layout.fillWidth: true
+                            Layout.preferredHeight: 34
+                            radius: 17
+                            color: "#88121620"
+                            border.color: "#33ffffff"
+                            RowLayout {
+                                anchors.fill: parent
+                                anchors.leftMargin: 12; anchors.rightMargin: 10
+                                Text {
+                                    text: "☁️ " + ((bridge.state.wallpaper && bridge.state.wallpaper.title) || "Daily Cloud Photo")
+                                    color: "#e2e8f0"
+                                    font.pixelSize: 12
+                                    elide: Text.ElideRight
+                                    Layout.fillWidth: true
+                                }
+                            }
+                        }
+                        Rectangle {
+                            width: 34; height: 34; radius: 17
+                            color: "#88121620"; border.color: "#33ffffff"
+                            Text { anchors.centerIn: parent; text: "↻"; color: "#ffffff"; font.pixelSize: 15 }
+                            MouseArea {
+                                anchors.fill: parent
+                                onClicked: {
+                                    var cur = (bridge.state.wallpaper && bridge.state.wallpaper.dayOffset) || 0
+                                    bridge.refreshWallpaper((cur + 1) % 7)
+                                }
+                            }
+                        }
+                    }
+
+                    // Large Glass Clock + Date + Weather Pill
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        Layout.topMargin: 14
+                        spacing: 4
+                        Text {
+                            text: root.clockText
+                            color: "#ffffff"
+                            font.pixelSize: 64
+                            font.weight: Font.Bold
+                        }
+                        RowLayout {
+                            spacing: 10
+                            Text {
+                                text: root.dateText
+                                color: "#cbd5e1"
+                                font.pixelSize: 16
+                                font.weight: Font.Medium
+                            }
+                            Rectangle {
+                                radius: 12
+                                color: "#88121620"
+                                border.color: "#33ffffff"
+                                implicitWidth: homeWeatherTxt.implicitWidth + 18
+                                implicitHeight: 28
+                                Text {
+                                    id: homeWeatherTxt
+                                    anchors.centerIn: parent
+                                    property var w: bridge.state.weather || ({})
+                                    property int tC: w.tempC !== undefined ? w.tempC : 18
+                                    property string tStr: (root.cfg.tempUnit === "F") ? (Math.round(tC * 9 / 5 + 32) + "°F") : (tC + "°C")
+                                    text: (w.icon || "⛅") + " " + tStr + " • " + (root.cfg.weatherCity || "Doetinchem")
+                                    color: "#f8fafc"
+                                    font.pixelSize: 12
+                                }
+                            }
+                        }
+                    }
+
+                    Item { Layout.fillHeight: true }
+
+                    // CONDITIONAL SMALL MEDIA PLAYER (ONLY visible when media is playing!)
+                    Rectangle {
+                        id: homeMediaCard
+                        Layout.fillWidth: true
+                        Layout.preferredHeight: 112
+                        radius: 22
+                        color: "#cc161b26"
+                        border.color: (bridge.state.media && bridge.state.media.accentHex) ? bridge.state.media.accentHex : root.accentColor
+                        visible: bridge.state.media && bridge.state.media.active === true
+
+                        ColumnLayout {
+                            anchors.fill: parent
+                            anchors.margins: 12
+                            spacing: 8
+                            RowLayout {
+                                Layout.fillWidth: true
+                                spacing: 10
+                                Rectangle {
+                                    width: 40; height: 40; radius: 12
+                                    color: (bridge.state.media && bridge.state.media.accentHex) ? bridge.state.media.accentHex : "#ef4444"
+                                    Text {
+                                        anchors.centerIn: parent
+                                        text: (bridge.state.media && bridge.state.media.kind === "heos") ? "🎵" : "📺"
+                                        font.pixelSize: 20
+                                    }
+                                }
+                                ColumnLayout {
+                                    Layout.fillWidth: true
+                                    spacing: 1
+                                    Text {
+                                        text: (bridge.state.media && bridge.state.media.title) || ""
+                                        color: "#ffffff"
+                                        font.pixelSize: 15
+                                        font.weight: Font.Bold
+                                        elide: Text.ElideRight
+                                        Layout.fillWidth: true
+                                    }
+                                    Text {
+                                        text: (bridge.state.media && bridge.state.media.subtitle) || ""
+                                        color: "#cbd5e1"
+                                        font.pixelSize: 12
+                                        elide: Text.ElideRight
+                                        Layout.fillWidth: true
+                                    }
+                                }
+                                Rectangle {
+                                    width: 30; height: 30; radius: 10; color: "#283044"
+                                    Text { anchors.centerIn: parent; text: "⏹"; color: "#cbd5e1"; font.pixelSize: 12 }
+                                    MouseArea { anchors.fill: parent; onClicked: bridge.mediaAction("stop") }
+                                }
+                            }
+                            RowLayout {
+                                Layout.fillWidth: true
+                                spacing: 8
+                                Repeater {
+                                    model: [
+                                        { act: "prev",       lbl: "⏮" },
+                                        { act: "play_pause", lbl: (bridge.state.media && bridge.state.media.playing) ? "⏸ Pause" : "▶ Play" },
+                                        { act: "next",       lbl: "⏭" },
+                                        { act: "vol_down",   lbl: "🔉" },
+                                        { act: "vol_up",     lbl: "🔊" }
+                                    ]
+                                    delegate: Rectangle {
+                                        Layout.fillWidth: modelData.act === "play_pause"
+                                        Layout.preferredWidth: modelData.act === "play_pause" ? 110 : 44
+                                        Layout.preferredHeight: 34
+                                        radius: 12
+                                        color: modelData.act === "play_pause" ? root.accentColor : "#262d3d"
+                                        Text {
+                                            anchors.centerIn: parent
+                                            text: modelData.lbl
+                                            color: modelData.act === "play_pause" ? "#0b0e14" : "#ffffff"
+                                            font.pixelSize: 13
+                                            font.weight: Font.DemiBold
+                                        }
+                                        MouseArea { anchors.fill: parent; onClicked: bridge.mediaAction(modelData.act) }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Quick Home Actions Row
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: 8
+                        Repeater {
+                            model: [
+                                { icon: "🎬", lbl: "Movie",    act: "movie" },
+                                { icon: "🌅", lbl: "Relax",    act: "relax" },
+                                { icon: "🌙", lbl: "All Off",  act: "all_off" },
+                                { icon: "🎵", lbl: "YT Music", act: "open_ytmusic" }
+                            ]
+                            delegate: Rectangle {
+                                Layout.fillWidth: true
+                                Layout.preferredHeight: 62
+                                radius: 18
+                                color: "#aa181d29"
+                                border.color: "#33ffffff"
+                                ColumnLayout {
+                                    anchors.centerIn: parent
+                                    spacing: 2
+                                    Text { text: modelData.icon; font.pixelSize: 20; Layout.alignment: Qt.AlignHCenter }
+                                    Text { text: modelData.lbl; color: "#e2e8f0"; font.pixelSize: 11; font.weight: Font.DemiBold; Layout.alignment: Qt.AlignHCenter }
+                                }
+                                MouseArea {
+                                    anchors.fill: parent
+                                    onClicked: {
+                                        if (modelData.act === "open_ytmusic") {
+                                            var apps = bridge.state.localApps || []
+                                            for (var i = 0; i < apps.length; i++) {
+                                                if (apps[i].id === "ytmusic" && apps[i].entryQml) {
+                                                    root.activeLocalAppTitle = apps[i].name
+                                                    root.activeLocalAppQml = "file://" + apps[i].entryQml
+                                                    return
+                                                }
+                                            }
+                                            root.currentTab = 3
+                                        } else {
+                                            bridge.runMacro(modelData.act)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // -----------------------------------------------------------------
+            // TAB 1: LIGHTS (Google Home style rounded drag-to-dim pills)
             // -----------------------------------------------------------------
             Flickable {
                 anchors.fill: parent
                 anchors.margins: 16
-                visible: root.currentTab === 0
+                visible: root.currentTab === 1
                 contentWidth: width
                 contentHeight: lightsCol.implicitHeight + 16
                 boundsBehavior: Flickable.StopAtBounds
@@ -366,12 +613,12 @@ Window {
             }
 
             // -----------------------------------------------------------------
-            // TAB 1: ANDROID TV & APPS
+            // TAB 2: ANDROID TV & APPS
             // -----------------------------------------------------------------
             Flickable {
                 anchors.fill: parent
                 anchors.margins: 16
-                visible: root.currentTab === 1
+                visible: root.currentTab === 2
                 contentWidth: width
                 contentHeight: tvCol.implicitHeight + 16
                 boundsBehavior: Flickable.StopAtBounds
@@ -484,12 +731,12 @@ Window {
             }
 
             // -----------------------------------------------------------------
-            // TAB 2: LOCAL APPS (Extensible /apps directory)
+            // TAB 3: LOCAL APPS (Reorder & Hide/Show Support)
             // -----------------------------------------------------------------
             Flickable {
                 anchors.fill: parent
                 anchors.margins: 16
-                visible: root.currentTab === 2
+                visible: root.currentTab === 3
                 contentWidth: width
                 contentHeight: appsCol.implicitHeight + 16
                 boundsBehavior: Flickable.StopAtBounds
@@ -497,19 +744,45 @@ Window {
                 ColumnLayout {
                     id: appsCol
                     width: parent.width
-                    spacing: 14
+                    spacing: 12
 
                     RowLayout {
                         Layout.fillWidth: true
+                        spacing: 8
                         Text {
-                            text: "LOCAL APPS"
+                            text: root.editAppsMode ? "ORGANIZE APPS" : "LOCAL APPS"
                             color: "#8e97a8"
                             font.pixelSize: 13
                             font.letterSpacing: 1.2
                             font.weight: Font.DemiBold
                         }
                         Item { Layout.fillWidth: true }
-                        Text { text: "/opt/yio/apps"; color: "#6b7485"; font.pixelSize: 13 }
+                        Rectangle {
+                            visible: root.editAppsMode
+                            width: 64; height: 28; radius: 10
+                            color: "#2a1b20"; border.color: "#fb7185"
+                            Text { anchors.centerIn: parent; text: "Reset"; color: "#fda4af"; font.pixelSize: 12; font.weight: Font.DemiBold }
+                            MouseArea { anchors.fill: parent; onClicked: bridge.resetAppLayout() }
+                        }
+                        Rectangle {
+                            width: 72; height: 28; radius: 10
+                            color: root.editAppsMode ? root.accentColor : "#1c202a"
+                            border.color: root.editAppsMode ? root.accentColor : "#2e3545"
+                            Text {
+                                anchors.centerIn: parent
+                                text: root.editAppsMode ? "Done" : "Edit"
+                                color: root.editAppsMode ? "#0b0e14" : "#cbd5e1"
+                                font.pixelSize: 12
+                                font.weight: Font.DemiBold
+                            }
+                            MouseArea {
+                                anchors.fill: parent
+                                onClicked: {
+                                    bridge.haptic("click")
+                                    root.editAppsMode = !root.editAppsMode
+                                }
+                            }
+                        }
                     }
 
                     GridLayout {
@@ -519,43 +792,69 @@ Window {
                         rowSpacing: 12
 
                         Repeater {
-                            model: bridge.state.localApps || []
+                            model: root.editAppsMode ? (bridge.state.localApps || []) : (bridge.state.visibleLocalApps || [])
                             delegate: Rectangle {
                                 Layout.fillWidth: true
-                                Layout.preferredHeight: 136
+                                Layout.preferredHeight: root.editAppsMode ? 156 : 132
                                 radius: 24
+                                opacity: (root.editAppsMode && modelData.hidden) ? 0.48 : 1.0
                                 color: appMa.pressed ? "#272d3d" : "#1c202a"
-                                border.color: Qt.rgba(Qt.color(modelData.accentHex).r, Qt.color(modelData.accentHex).g, Qt.color(modelData.accentHex).b, 0.45)
+                                border.color: (root.editAppsMode && modelData.hidden)
+                                              ? "#475569"
+                                              : Qt.rgba(Qt.color(modelData.accentHex).r, Qt.color(modelData.accentHex).g, Qt.color(modelData.accentHex).b, 0.45)
 
                                 ColumnLayout {
                                     anchors.fill: parent
-                                    anchors.margins: 16
+                                    anchors.margins: 14
                                     spacing: 6
                                     RowLayout {
                                         Layout.fillWidth: true
-                                        Text { text: modelData.icon; font.pixelSize: 28 }
+                                        Text { text: modelData.icon; font.pixelSize: 26 }
                                         Item { Layout.fillWidth: true }
                                         Rectangle {
                                             radius: 10
-                                            color: modelData.status === "installed" ? "#1e3a2f" : "#282c38"
+                                            color: modelData.hidden ? "#332229" : (modelData.status === "installed" ? "#1e3a2f" : "#282c38")
                                             implicitWidth: statusLbl.implicitWidth + 14
-                                            implicitHeight: 24
+                                            implicitHeight: 22
                                             Text {
                                                 id: statusLbl
                                                 anchors.centerIn: parent
-                                                text: modelData.status === "installed" ? "Ready" : "Slot"
-                                                color: modelData.status === "installed" ? "#34d399" : "#9aa3b2"
-                                                font.pixelSize: 12
+                                                text: modelData.hidden ? "Hidden" : (modelData.status === "installed" ? "Ready" : "Slot")
+                                                color: modelData.hidden ? "#fda4af" : (modelData.status === "installed" ? "#34d399" : "#9aa3b2")
+                                                font.pixelSize: 11
                                             }
                                         }
                                     }
                                     Item { Layout.fillHeight: true }
-                                    Text { text: modelData.name; color: "#ffffff"; font.pixelSize: 17; font.weight: Font.DemiBold }
-                                    Text { text: modelData.subtitle; color: "#8891a2"; font.pixelSize: 13 }
+                                    Text { text: modelData.name; color: "#ffffff"; font.pixelSize: 16; font.weight: Font.DemiBold; elide: Text.ElideRight; Layout.fillWidth: true }
+                                    Text { text: modelData.subtitle; color: "#8891a2"; font.pixelSize: 12; elide: Text.ElideRight; Layout.fillWidth: true }
+
+                                    // Reorder & Hide/Show controls (Edit Mode only)
+                                    RowLayout {
+                                        Layout.fillWidth: true
+                                        spacing: 6
+                                        visible: root.editAppsMode
+                                        Rectangle {
+                                            Layout.fillWidth: true; height: 28; radius: 9; color: "#262d3d"
+                                            Text { anchors.centerIn: parent; text: "◀"; color: "#ffffff"; font.pixelSize: 12 }
+                                            MouseArea { anchors.fill: parent; onClicked: bridge.moveApp(modelData.id, -1) }
+                                        }
+                                        Rectangle {
+                                            Layout.fillWidth: true; height: 28; radius: 9; color: modelData.hidden ? "#1e3a2f" : "#312329"
+                                            Text { anchors.centerIn: parent; text: modelData.hidden ? "Show" : "Hide"; color: modelData.hidden ? "#34d399" : "#fda4af"; font.pixelSize: 11; font.weight: Font.DemiBold }
+                                            MouseArea { anchors.fill: parent; onClicked: bridge.toggleAppHidden(modelData.id) }
+                                        }
+                                        Rectangle {
+                                            Layout.fillWidth: true; height: 28; radius: 9; color: "#262d3d"
+                                            Text { anchors.centerIn: parent; text: "▶"; color: "#ffffff"; font.pixelSize: 12 }
+                                            MouseArea { anchors.fill: parent; onClicked: bridge.moveApp(modelData.id, 1) }
+                                        }
+                                    }
                                 }
                                 MouseArea {
                                     id: appMa
                                     anchors.fill: parent
+                                    enabled: !root.editAppsMode
                                     onClicked: {
                                         if (modelData.status === "installed" && modelData.entryQml) {
                                             root.activeLocalAppTitle = modelData.name
@@ -608,12 +907,12 @@ Window {
             }
 
             // -----------------------------------------------------------------
-            // TAB 3: SETUP & PAIRING (Hue Bridge + Android TV + Hardware)
+            // TAB 4: SETUP & PAIRING (Wi-Fi + Hue + Android TV + HEOS + Settings)
             // -----------------------------------------------------------------
             Flickable {
                 anchors.fill: parent
                 anchors.margins: 16
-                visible: root.currentTab === 3
+                visible: root.currentTab === 4
                 contentWidth: width
                 contentHeight: setupCol.implicitHeight + 24
                 boundsBehavior: Flickable.StopAtBounds
@@ -826,6 +1125,36 @@ Window {
                                             root.showPinModal = true
                                         }
                                     }
+                                }
+                            }
+                        }
+
+                        // HEOS Speaker Card (Denon / Marantz LAN :1255)
+                        Rectangle {
+                            Layout.fillWidth: true
+                            Layout.preferredHeight: 158
+                            radius: 22
+                            color: "#1c202a"
+                            border.color: "#2a2f3d"
+
+                            ColumnLayout {
+                                anchors.fill: parent
+                                anchors.margins: 14
+                                spacing: 10
+                                Text { text: "HEOS Speaker (YT Music Cast)"; color: "#ffffff"; font.pixelSize: 16; font.weight: Font.DemiBold }
+                                TextField {
+                                    id: heosIpField
+                                    Layout.fillWidth: true
+                                    placeholderText: "HEOS IP (e.g. 192.168.1.95)"
+                                    text: (bridge.state.heos && bridge.state.heos.host) || ""
+                                    color: "#ffffff"
+                                    background: Rectangle { radius: 12; color: "#12151c"; border.color: "#2e3545" }
+                                }
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    spacing: 10
+                                    Button { Layout.fillWidth: true; text: "Discover"; onClicked: bridge.discoverHeos() }
+                                    Button { Layout.fillWidth: true; text: "Connect"; onClicked: bridge.connectHeos(heosIpField.text) }
                                 }
                             }
                         }
@@ -1095,7 +1424,7 @@ Window {
 
                         Rectangle {
                             Layout.fillWidth: true
-                            Layout.preferredHeight: 248
+                            Layout.preferredHeight: 292
                             radius: 22
                             color: "#1c202a"
                             border.color: "#2a2f3d"
@@ -1123,21 +1452,32 @@ Window {
 
                                 Text { text: "DEFAULT START TAB"; color: "#8891a2"; font.pixelSize: 11; font.letterSpacing: 0.8 }
                                 RowLayout {
-                                    Layout.fillWidth: true; spacing: 8
+                                    Layout.fillWidth: true; spacing: 6
                                     Repeater {
                                         model: [
-                                            { idx: 0, lbl: "💡 Lights" },
-                                            { idx: 1, lbl: "📺 TV" },
-                                            { idx: 2, lbl: "🧩 Apps" }
+                                            { idx: 0, lbl: "🏠 Home" },
+                                            { idx: 1, lbl: "💡 Lights" },
+                                            { idx: 2, lbl: "📺 TV" },
+                                            { idx: 3, lbl: "🧩 Apps" }
                                         ]
                                         delegate: Rectangle {
                                             Layout.fillWidth: true; Layout.preferredHeight: 34; radius: 10
                                             property bool active: (root.cfg.defaultTab || 0) === modelData.idx
                                             color: active ? root.accentColor : "#12151c"
                                             border.color: active ? root.accentColor : "#2e3545"
-                                            Text { anchors.centerIn: parent; text: modelData.lbl; color: active ? "#0b0e14" : "#cbd5e1"; font.pixelSize: 12; font.weight: Font.DemiBold }
+                                            Text { anchors.centerIn: parent; text: modelData.lbl; color: active ? "#0b0e14" : "#cbd5e1"; font.pixelSize: 11; font.weight: Font.DemiBold }
                                             MouseArea { anchors.fill: parent; onClicked: bridge.updateSetting("ui", "default_tab", modelData.idx) }
                                         }
+                                    }
+                                }
+
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    Text { text: "Daily Cloud Wallpaper"; color: "#e2e8f0"; font.pixelSize: 14 }
+                                    Item { Layout.fillWidth: true }
+                                    Switch {
+                                        checked: root.cfg.dailyWallpaper !== false
+                                        onToggled: bridge.updateSetting("ui", "daily_wallpaper", checked)
                                     }
                                 }
 
@@ -1608,7 +1948,7 @@ Window {
         }
 
         // =====================================================================
-        // BOTTOM 4-TAB NAVIGATION BAR (Lights | TV | Apps | Setup)
+        // BOTTOM 5-TAB NAVIGATION BAR (Home | Lights | TV | Apps | Setup)
         // =====================================================================
         Rectangle {
             Layout.fillWidth: true
@@ -1620,29 +1960,30 @@ Window {
             RowLayout {
                 anchors.fill: parent
                 anchors.margins: 8
-                spacing: 6
+                spacing: 4
 
                 Repeater {
                     model: [
-                        { idx: 0, icon: "💡", label: "Lights" },
-                        { idx: 1, icon: "📺", label: "TV" },
-                        { idx: 2, icon: "🧩", label: "Apps" },
-                        { idx: 3, icon: "⚙️", label: "Setup" }
+                        { idx: 0, icon: "🏠", label: "Home" },
+                        { idx: 1, icon: "💡", label: "Lights" },
+                        { idx: 2, icon: "📺", label: "TV" },
+                        { idx: 3, icon: "🧩", label: "Apps" },
+                        { idx: 4, icon: "⚙️", label: "Setup" }
                     ]
                     delegate: Rectangle {
                         Layout.fillWidth: true
                         Layout.fillHeight: true
-                        radius: 16
+                        radius: 14
                         color: root.currentTab === modelData.idx ? "#242936" : "transparent"
 
                         ColumnLayout {
                             anchors.centerIn: parent
                             spacing: 2
-                            Text { text: modelData.icon; font.pixelSize: 20; Layout.alignment: Qt.AlignHCenter }
+                            Text { text: modelData.icon; font.pixelSize: 19; Layout.alignment: Qt.AlignHCenter }
                             Text {
                                 text: modelData.label
                                 color: root.currentTab === modelData.idx ? "#ffffff" : "#80899a"
-                                font.pixelSize: 12
+                                font.pixelSize: 11
                                 font.weight: root.currentTab === modelData.idx ? Font.DemiBold : Font.Normal
                                 Layout.alignment: Qt.AlignHCenter
                             }
@@ -1655,6 +1996,7 @@ Window {
                                 root.showPinModal = false
                                 root.showWifiModal = false
                                 root.activeLocalAppQml = ""
+                                root.editAppsMode = false
                                 root.currentTab = modelData.idx
                             }
                         }

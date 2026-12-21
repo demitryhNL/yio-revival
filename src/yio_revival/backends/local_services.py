@@ -469,3 +469,108 @@ class WifiService:
             "networks": self.networks,
         }
 
+
+# =============================================================================
+# DAILY CLOUD WALLPAPER SERVICE (Bing Photo of the Day, Cached Locally Per Day)
+# =============================================================================
+class DailyWallpaperService:
+    """Fetches a fresh daily wallpaper from the cloud and caches it on disk per day."""
+
+    def __init__(self, cache_dir: Path, mock: bool = False) -> None:
+        self.cache_dir = cache_dir
+        self.mock = mock
+        self.day_offset = 0
+        self.data: dict[str, Any] = {
+            "date": self._today_str(),
+            "title": "Alpine Dawn Over Misty Peaks",
+            "copyright": "Daily Cloud Photo (Bing Photo of the Day)",
+            "localPath": "",
+            "imageUrl": "",
+            "dayOffset": 0,
+        }
+
+    @staticmethod
+    def _today_str() -> str:
+        from datetime import date
+
+        return date.today().isoformat()
+
+    async def refresh(self, day_offset: int = 0) -> dict[str, Any]:
+        from datetime import date, timedelta
+
+        idx = max(0, min(7, int(day_offset)))
+        self.day_offset = idx
+        target_date = (date.today() - timedelta(days=idx)).isoformat()
+        self.cache_dir.mkdir(parents=True, exist_ok=True)
+        img_path = self.cache_dir / f"wallpaper_{target_date}.jpg"
+        meta_path = self.cache_dir / f"wallpaper_{target_date}.json"
+
+        # Serve from local cache if already downloaded today
+        if img_path.is_file() and meta_path.is_file():
+            try:
+                cached = json.loads(meta_path.read_text(encoding="utf-8"))
+                cached["localPath"] = str(img_path)
+                cached["dayOffset"] = idx
+                self.data = cached
+                return self.data
+            except Exception:
+                pass
+
+        if self.mock:
+            titles = [
+                "Veluwe Heather at Sunrise",
+                "Northern Lights Over Tromsø",
+                "Alpine Dawn Over Misty Peaks",
+                "Dutch Windmills in Golden Hour",
+                "Pacific Coast Twilight",
+                "Autumn Forest Reflection",
+                "Starry Night Over Dolomites",
+                "Calm Fjord Morning",
+            ]
+            self.data = {
+                "date": target_date,
+                "title": titles[idx % len(titles)],
+                "copyright": f"Cloud Photo • {target_date}",
+                "localPath": "",
+                "imageUrl": "",
+                "dayOffset": idx,
+            }
+            return self.data
+
+        try:
+            import aiohttp
+
+            api_url = f"https://www.bing.com/HPImageArchive.aspx?format=js&idx={idx}&n=1&mkt=nl-NL"
+            async with aiohttp.ClientSession() as session:
+                async with session.get(api_url, timeout=8) as resp:
+                    if resp.status != 200:
+                        return self.data
+                    payload = await resp.json(content_type=None)
+                images = payload.get("images") or []
+                if not images:
+                    return self.data
+                entry = images[0]
+                rel_url = str(entry.get("url", ""))
+                full_url = f"https://www.bing.com{rel_url}" if rel_url.startswith("/") else rel_url
+                title = str(entry.get("title") or "Photo of the Day")
+                copy_txt = str(entry.get("copyright") or "Bing Photo of the Day")
+
+                if full_url:
+                    async with session.get(full_url, timeout=15) as img_resp:
+                        if img_resp.status == 200:
+                            img_path.write_bytes(await img_resp.read())
+                            meta = {
+                                "date": target_date,
+                                "title": title,
+                                "copyright": copy_txt,
+                                "localPath": str(img_path),
+                                "imageUrl": full_url,
+                                "dayOffset": idx,
+                            }
+                            meta_path.write_text(json.dumps(meta, indent=2), encoding="utf-8")
+                            self.data = meta
+        except Exception as exc:
+            log.debug("Daily cloud wallpaper fetch skipped/offline: %s", exc)
+        return self.data
+
+

@@ -1,0 +1,9 @@
+{
+  "id": "ytmusic",
+  "name": "YT Music",
+  "subtitle": "Cast to HEOS",
+  "icon": "🎵",
+  "accent_hex": "#ef4444",
+  "entry": "Main.qml",
+  "status": "installed"
+}
