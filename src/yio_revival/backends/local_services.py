@@ -340,20 +340,24 @@ def read_system_telemetry() -> dict[str, Any]:
 # WI-FI MANAGER (Raspberry Pi OS NetworkManager `nmcli` + Desktop Mock)
 # =============================================================================
 class WifiService:
-    """Scan and connect to Wi-Fi networks via `nmcli` on Raspberry Pi OS."""
+    """Scan and connect to Wi-Fi networks via `nmcli` (with `iw` fallback) on Raspberry Pi OS."""
 
     def __init__(self, mock: bool = False) -> None:
         self.mock = mock
-        self.connected: bool = True
+        self.connected: bool = mock
         self.ssid: str = "HomeWiFi-2.4G" if mock else ""
         self.signal: int = 86 if mock else 0
         self.scanning: bool = False
-        self.networks: list[dict[str, Any]] = [
-            {"ssid": "HomeWiFi-2.4G", "signal": 86, "security": "WPA2", "active": True},
-            {"ssid": "HomeWiFi-Guest", "signal": 72, "security": "WPA2", "active": False},
-            {"ssid": "Ziggo-5A42", "signal": 48, "security": "WPA2", "active": False},
-            {"ssid": "KPN-Box12", "signal": 34, "security": "WPA3", "active": False},
-        ]
+        self.networks: list[dict[str, Any]] = (
+            [
+                {"ssid": "HomeWiFi-2.4G", "signal": 86, "security": "WPA2", "active": True},
+                {"ssid": "HomeWiFi-Guest", "signal": 72, "security": "WPA2", "active": False},
+                {"ssid": "Ziggo-5A42", "signal": 48, "security": "WPA2", "active": False},
+                {"ssid": "KPN-Box12", "signal": 34, "security": "WPA3", "active": False},
+            ]
+            if mock
+            else []
+        )
 
     @staticmethod
     def _parse_nmcli_wifi_list(output: str) -> list[dict[str, Any]]:
@@ -382,6 +386,30 @@ class WifiService:
                 }
         return sorted(seen.values(), key=lambda n: (not n["active"], -n["signal"], n["ssid"]))
 
+    async def _run_cmd(self, *args: str, timeout: float = 15.0) -> tuple[int, str, str]:
+        proc = await asyncio.create_subprocess_exec(
+            *args,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+        )
+        stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=timeout)
+        return (
+            proc.returncode or 0,
+            stdout.decode("utf-8", errors="replace"),
+            stderr.decode("utf-8", errors="replace"),
+        )
+
+    async def _refresh_active_ssid(self) -> None:
+        """Fallback lookup of active Wi-Fi SSID via iwgetid when scan list has no active flag."""
+        try:
+            rc, out, _ = await self._run_cmd("iwgetid", "-r", timeout=4.0)
+            ssid = out.strip()
+            if rc == 0 and ssid:
+                self.ssid = ssid
+                self.connected = True
+        except Exception:
+            pass
+
     async def scan(self) -> list[dict[str, Any]]:
         self.scanning = True
         try:
@@ -391,29 +419,51 @@ class WifiService:
                     n["active"] = n["ssid"] == self.ssid
                 return self.networks
 
-            proc = await asyncio.create_subprocess_exec(
-                "nmcli", "-t", "-f", "ACTIVE,SSID,SIGNAL,SECURITY", "dev", "wifi", "list", "--rescan", "yes",
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.PIPE,
-            )
-            stdout, _ = await asyncio.wait_for(proc.communicate(), timeout=12.0)
-            if proc.returncode == 0:
-                parsed = self._parse_nmcli_wifi_list(stdout.decode("utf-8", errors="replace"))
-                if parsed:
-                    self.networks = parsed
-                    active_net = next((n for n in parsed if n["active"]), None)
-                    if active_net:
-                        self.connected = True
-                        self.ssid = active_net["ssid"]
-                        self.signal = active_net["signal"]
-                    else:
-                        self.connected = False
-                        self.ssid = ""
-                        self.signal = 0
-        except FileNotFoundError:
-            log.info("nmcli not installed; keeping fallback Wi-Fi network list")
-        except Exception as exc:
-            log.warning("Wi-Fi scan error: %s", exc)
+            parsed: list[dict[str, Any]] = []
+            # 1) Try full nmcli rescan (18s timeout for Pi Zero W 2.4GHz scan)
+            try:
+                rc, out, err = await self._run_cmd(
+                    "nmcli", "-t", "-f", "ACTIVE,SSID,SIGNAL,SECURITY",
+                    "dev", "wifi", "list", "--rescan", "yes",
+                    timeout=18.0,
+                )
+                if rc == 0:
+                    parsed = self._parse_nmcli_wifi_list(out)
+                else:
+                    log.warning("nmcli rescan failed (rc=%s): %s", rc, err.strip())
+            except Exception as exc:
+                log.warning("nmcli rescan error (%s); trying cached list", exc)
+
+            # 2) Fallback to cached nmcli list if rescan failed or returned empty
+            if not parsed:
+                try:
+                    rc, out, err = await self._run_cmd(
+                        "nmcli", "-t", "-f", "ACTIVE,SSID,SIGNAL,SECURITY",
+                        "dev", "wifi", "list", "--rescan", "no",
+                        timeout=8.0,
+                    )
+                    if rc == 0:
+                        parsed = self._parse_nmcli_wifi_list(out)
+                    elif err.strip():
+                        log.warning("nmcli cached list failed: %s", err.strip())
+                except FileNotFoundError:
+                    log.warning("nmcli not installed on host")
+                except Exception as exc:
+                    log.warning("nmcli cached list error: %s", exc)
+
+            self.networks = parsed
+            active_net = next((n for n in parsed if n["active"]), None)
+            if active_net:
+                self.connected = True
+                self.ssid = active_net["ssid"]
+                self.signal = active_net["signal"]
+            else:
+                await self._refresh_active_ssid()
+                if self.ssid:
+                    for n in self.networks:
+                        if n["ssid"] == self.ssid:
+                            n["active"] = True
+                            self.signal = n["signal"]
         finally:
             self.scanning = False
         return self.networks
@@ -421,7 +471,7 @@ class WifiService:
     async def connect(self, ssid: str, password: str = "") -> tuple[bool, str]:
         target = ssid.strip()
         if not target:
-            return False, "Select a Wi-Fi network first"
+            return False, "Select or enter a Wi-Fi network first"
 
         if self.mock:
             await asyncio.sleep(0.15)
@@ -438,23 +488,23 @@ class WifiService:
                 self.networks.insert(0, {"ssid": target, "signal": 80, "security": "WPA2" if password else "Open", "active": True})
             return True, f"Connected to {target}"
 
-        cmd = ["nmcli", "dev", "wifi", "connect", target]
+        cmd = ["nmcli", "dev", "wifi", "connect", target, "ifname", "wlan0"]
         if password:
             cmd += ["password", password]
         try:
-            proc = await asyncio.create_subprocess_exec(
-                *cmd,
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.PIPE,
-            )
-            stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=25.0)
-            if proc.returncode == 0:
+            rc, out, err = await self._run_cmd(*cmd, timeout=25.0)
+            if rc != 0 and "no network with ssid" in (err + out).lower():
+                # Rescan once and retry
+                await self._run_cmd("nmcli", "dev", "wifi", "rescan", "ifname", "wlan0", timeout=12.0)
+                await asyncio.sleep(2.0)
+                rc, out, err = await self._run_cmd(*cmd, timeout=25.0)
+            if rc == 0:
                 await self.scan()
                 self.ssid = target
                 self.connected = True
                 return True, f"Connected to {target}"
-            err = (stderr or stdout).decode("utf-8", errors="replace").strip()
-            return False, f"Wi-Fi error: {err or 'Could not connect'}"
+            msg = (err or out).strip()
+            return False, f"Wi-Fi error: {msg or 'Could not connect'}"
         except FileNotFoundError:
             return False, "nmcli not available on this host"
         except Exception as exc:

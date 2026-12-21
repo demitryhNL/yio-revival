@@ -118,7 +118,7 @@ class RemoteCore:
 
     async def _async_start(self) -> None:
         self.hw.start(self._loop)
-        tasks = [self.hue.start(), self.tv.start(), self.weather.refresh()]
+        tasks = [self.hue.start(), self.tv.start(), self.weather.refresh(), self.wifi.scan()]
         if self.config.ui.daily_wallpaper:
             tasks.append(self.wallpaper.refresh(day_offset=0))
         if self.enable_web_portal:
