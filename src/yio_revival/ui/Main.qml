@@ -2079,6 +2079,9 @@ Window {
         visible: root.showNotesModal
         z: 40
 
+        // Absorb all touches so underlying Home/TV controls and nav bar can never be triggered
+        MouseArea { anchors.fill: parent }
+
         ColumnLayout {
             anchors.fill: parent
             anchors.margins: 16

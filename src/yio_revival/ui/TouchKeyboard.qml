@@ -102,6 +102,9 @@ Item {
         border.color: "#262d3d"
         border.width: 1
 
+        // Absorb all touches on keyboard background/gaps so nothing underneath is ever clicked
+        MouseArea { anchors.fill: parent }
+
         ColumnLayout {
             anchors.fill: parent
             anchors.margins: 6
