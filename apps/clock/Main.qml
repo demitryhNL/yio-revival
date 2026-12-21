@@ -1,5 +1,6 @@
 import QtQuick 2.15
 import QtQuick.Layouts 1.15
+import ".."   // MaterialIcon.qml (apps/ root, synced next to every app)
 
 Item {
     id: clockRoot
@@ -46,7 +47,7 @@ Item {
                     id: weatherRow
                     anchors.centerIn: parent
                     spacing: 10
-                    Text { text: (bridge.state.weather && bridge.state.weather.icon) || "⛅"; font.pixelSize: 24 }
+                    MaterialIcon { name: (bridge.state.weather && bridge.state.weather.icon) || "partly_cloudy"; size: 28; color: "#fde68a" }
                     Text {
                         text: ((bridge.state.weather && bridge.state.weather.tempC !== undefined) ? bridge.state.weather.tempC : 7) + "°C  •  " + ((bridge.state.weather && bridge.state.weather.condition) || "Cloudy")
                         color: "#e2e8f0"
@@ -55,12 +56,17 @@ Item {
                 }
             }
 
-            Text {
+            Row {
                 Layout.topMargin: 12
                 Layout.alignment: Qt.AlignHCenter
-                text: (bridge.state.batteryCharging ? "⚡ Docked • Charging " : "Battery ") + bridge.state.batteryPct + "%"
-                color: bridge.state.batteryCharging ? "#34d399" : "#64748b"
-                font.pixelSize: 15
+                spacing: 6
+                MaterialIcon { anchors.verticalCenter: parent.verticalCenter; name: bridge.state.batteryCharging ? "bolt" : "battery"; size: 20; color: bridge.state.batteryCharging ? "#34d399" : "#64748b" }
+                Text {
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: (bridge.state.batteryCharging ? "Docked • Charging " : "Battery ") + bridge.state.batteryPct + "%"
+                    color: bridge.state.batteryCharging ? "#34d399" : "#64748b"
+                    font.pixelSize: 15
+                }
             }
         }
     }

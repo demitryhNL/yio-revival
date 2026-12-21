@@ -42,11 +42,11 @@ def main(argv: list[str] | None = None) -> int:
 
     # On Pi Zero W headless console (no DISPLAY/WAYLAND_DISPLAY), default to linuxfb + Goodix touch
     if not os.environ.get("DISPLAY") and not os.environ.get("WAYLAND_DISPLAY"):
+        touch_spec = f"{cfg.hardware.touch_device}:{cfg.hardware.touch_params}"
         os.environ.setdefault("QT_QPA_PLATFORM", "linuxfb:fb=/dev/fb0")
-        os.environ.setdefault(
-            "QT_QPA_EVDEV_TOUCHSCREEN_PARAMETERS",
-            f"{cfg.hardware.touch_device}:{cfg.hardware.touch_params}",
-        )
+        os.environ.setdefault("QT_QPA_FB_DISABLE_INPUT", "1")
+        os.environ.setdefault("QT_QPA_GENERIC_PLUGINS", f"evdevtouch:{touch_spec}")
+        os.environ.setdefault("QT_QPA_EVDEV_TOUCHSCREEN_PARAMETERS", touch_spec)
 
     os.environ.setdefault("QT_QUICK_CONTROLS_STYLE", "Material")
     os.environ.setdefault("QT_QUICK_CONTROLS_MATERIAL_THEME", "Dark")

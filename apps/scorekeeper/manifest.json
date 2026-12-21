@@ -1,8 +1,8 @@
 {
   "id": "scorekeeper",
   "name": "Scorekeeper",
-  "subtitle": "2–6 players",
-  "icon": "🎯",
+  "subtitle": "2\u20136 players",
+  "icon": "scoreboard",
   "accent_hex": "#10b981",
   "entry": "Main.qml",
   "status": "installed"

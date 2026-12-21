@@ -1,6 +1,7 @@
 import QtQuick 2.15
 import QtQuick.Controls 2.15
 import QtQuick.Layouts 1.15
+import ".."   // MaterialIcon.qml (apps/ root, synced next to every app)
 
 Item {
     id: timerRoot
@@ -50,12 +51,16 @@ Item {
             Layout.fillWidth: true
             spacing: 10
             Repeater {
-                model: [{ lbl: "⏱️ Countdown", sw: false }, { lbl: "⏲️ Stopwatch", sw: true }]
+                model: [{ lbl: "Countdown", ico: "hourglass", sw: false }, { lbl: "Stopwatch", ico: "timer", sw: true }]
                 delegate: Rectangle {
                     Layout.fillWidth: true; height: 42; radius: 14
                     color: timerRoot.stopwatchMode === modelData.sw ? "#242a38" : "#181b23"
                     border.color: timerRoot.stopwatchMode === modelData.sw ? "#38bdf8" : "#262a34"
-                    Text { anchors.centerIn: parent; text: modelData.lbl; color: "#ffffff"; font.pixelSize: 14; font.weight: Font.Medium }
+                    Row {
+                        anchors.centerIn: parent; spacing: 8
+                        MaterialIcon { anchors.verticalCenter: parent.verticalCenter; name: modelData.ico; size: 20; color: "#ffffff" }
+                        Text { anchors.verticalCenter: parent.verticalCenter; text: modelData.lbl; color: "#ffffff"; font.pixelSize: 14; font.weight: Font.Medium }
+                    }
                     MouseArea {
                         anchors.fill: parent
                         onClicked: {
@@ -152,7 +157,8 @@ Item {
             RowLayout {
                 anchors.fill: parent
                 anchors.leftMargin: 16; anchors.rightMargin: 12
-                Text { text: "💡 Blink Living Room Hue when done"; color: "#eef1f6"; font.pixelSize: 14 }
+                MaterialIcon { name: "lightbulb"; size: 22; color: "#fde68a" }
+                Text { Layout.leftMargin: 8; text: "Blink Living Room Hue when done"; color: "#eef1f6"; font.pixelSize: 14 }
                 Item { Layout.fillWidth: true }
                 Switch {
                     checked: timerRoot.blinkHueOnDone
@@ -170,11 +176,10 @@ Item {
             Rectangle {
                 Layout.fillWidth: true; height: 60; radius: 20
                 color: timerRoot.running ? "#f59e0b" : "#38bdf8"
-                Text {
-                    anchors.centerIn: parent
-                    text: timerRoot.running ? "⏸ Pause" : "▶ Start"
-                    color: "#091018"
-                    font.pixelSize: 18; font.weight: Font.Bold
+                Row {
+                    anchors.centerIn: parent; spacing: 8
+                    MaterialIcon { anchors.verticalCenter: parent.verticalCenter; name: timerRoot.running ? "pause" : "play"; size: 28; color: "#091018" }
+                    Text { anchors.verticalCenter: parent.verticalCenter; text: timerRoot.running ? "Pause" : "Start"; color: "#091018"; font.pixelSize: 18; font.weight: Font.Bold }
                 }
                 MouseArea {
                     anchors.fill: parent

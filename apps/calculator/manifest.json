@@ -2,7 +2,7 @@
   "id": "calculator",
   "name": "Calculator",
   "subtitle": "Quick math",
-  "icon": "🧮",
+  "icon": "calculate",
   "accent_hex": "#6366f1",
   "entry": "Main.qml",
   "status": "installed"

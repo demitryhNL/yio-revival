@@ -1,5 +1,6 @@
 import QtQuick 2.15
 import QtQuick.Layouts 1.15
+import ".."   // MaterialIcon.qml (apps/ root, synced next to every app)
 
 Item {
     id: diceRoot
@@ -40,18 +41,22 @@ Item {
             rowSpacing: 8
             Repeater {
                 model: [
-                    { id: "D6", lbl: "🎲 D6" },
-                    { id: "D10", lbl: "🔟 D10" },
-                    { id: "D20", lbl: "🐉 D20" },
-                    { id: "COIN", lbl: "🪙 Coin" },
-                    { id: "FOOD", lbl: "🍽️ Food" },
-                    { id: "MOVIE", lbl: "🎬 Movie" }
+                    { id: "D6",    lbl: "D6",    ico: "casino" },
+                    { id: "D10",   lbl: "D10",   ico: "casino" },
+                    { id: "D20",   lbl: "D20",   ico: "casino" },
+                    { id: "COIN",  lbl: "Coin",  ico: "coin" },
+                    { id: "FOOD",  lbl: "Food",  ico: "restaurant" },
+                    { id: "MOVIE", lbl: "Movie", ico: "movie" }
                 ]
                 delegate: Rectangle {
                     Layout.fillWidth: true; height: 46; radius: 14
                     color: diceRoot.mode === modelData.id ? "#3b2754" : "#1c202a"
                     border.color: diceRoot.mode === modelData.id ? "#c084fc" : "#2a2f3d"
-                    Text { anchors.centerIn: parent; text: modelData.lbl; color: "#fff"; font.pixelSize: 14; font.weight: Font.Medium }
+                    Row {
+                        anchors.centerIn: parent; spacing: 8
+                        MaterialIcon { anchors.verticalCenter: parent.verticalCenter; name: modelData.ico; size: 20; color: "#ffffff" }
+                        Text { anchors.verticalCenter: parent.verticalCenter; text: modelData.lbl; color: "#fff"; font.pixelSize: 14; font.weight: Font.Medium }
+                    }
                     MouseArea {
                         anchors.fill: parent
                         onClicked: {
@@ -94,7 +99,11 @@ Item {
 
         Rectangle {
             Layout.fillWidth: true; height: 58; radius: 20; color: "#a855f7"
-            Text { anchors.centerIn: parent; text: "🎲 Roll / Pick Again"; color: "#ffffff"; font.pixelSize: 18; font.weight: Font.Bold }
+            Row {
+                anchors.centerIn: parent; spacing: 8
+                MaterialIcon { anchors.verticalCenter: parent.verticalCenter; name: "casino"; size: 26; color: "#ffffff" }
+                Text { anchors.verticalCenter: parent.verticalCenter; text: "Roll / Pick Again"; color: "#ffffff"; font.pixelSize: 18; font.weight: Font.Bold }
+            }
             MouseArea { anchors.fill: parent; onClicked: diceRoot.roll() }
         }
 

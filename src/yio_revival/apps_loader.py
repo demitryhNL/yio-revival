@@ -19,7 +19,7 @@ def discover_local_apps(app_dirs: list[Path]) -> list[LocalAppManifest]:
         "id": "calculator",
         "name": "Calculator",
         "subtitle": "Quick math",
-        "icon": "🧮",
+        "icon": "calculate",
         "accent_hex": "#6366f1",
         "entry": "Main.qml",
         "status": "placeholder"
@@ -44,7 +44,7 @@ def discover_local_apps(app_dirs: list[Path]) -> list[LocalAppManifest]:
                     id=app_id,
                     name=str(raw.get("name", app_id.title())),
                     subtitle=str(raw.get("subtitle", "")),
-                    icon=str(raw.get("icon", "🧩")),
+                    icon=str(raw.get("icon", "apps")),
                     accent_hex=str(raw.get("accent_hex", "#64748b")),
                     status="installed" if is_installed else "placeholder",
                     entry_qml=str(entry_file) if is_installed else "",

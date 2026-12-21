@@ -1,5 +1,6 @@
 import QtQuick 2.15
 import QtQuick.Layouts 1.15
+import ".."   // MaterialIcon.qml (apps/ root, synced next to every app)
 
 Item {
     id: scoreRoot
@@ -89,9 +90,14 @@ Item {
                     anchors.fill: parent; anchors.margins: 14; spacing: 10
                     ColumnLayout {
                         spacing: 2
-                        Text {
-                            text: (modelData.score === scoreRoot.topScore() && modelData.score > 0 ? "👑 " : "") + modelData.name
-                            color: "#eef1f6"; font.pixelSize: 16; font.weight: Font.DemiBold
+                        Row {
+                            spacing: 6
+                            MaterialIcon { visible: modelData.score === scoreRoot.topScore() && modelData.score > 0; anchors.verticalCenter: parent.verticalCenter; name: "emoji_events"; size: 20; color: "#facc15" }
+                            Text {
+                                anchors.verticalCenter: parent.verticalCenter
+                                text: modelData.name
+                                color: "#eef1f6"; font.pixelSize: 16; font.weight: Font.DemiBold
+                            }
                         }
                         Text { text: String(modelData.score); color: modelData.color; font.pixelSize: 28; font.weight: Font.Bold }
                     }

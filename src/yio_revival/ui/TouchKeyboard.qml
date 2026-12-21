@@ -69,12 +69,17 @@ Item {
         border.color: kbRoot.accentColor
         z: 2
 
-        Text {
+        Row {
             anchors.centerIn: parent
-            text: "⌨️ Keys"
-            color: "#ffffff"
-            font.pixelSize: 13
-            font.weight: Font.DemiBold
+            spacing: 6
+            MaterialIcon { anchors.verticalCenter: parent.verticalCenter; name: "keyboard"; size: 20; color: "#ffffff" }
+            Text {
+                anchors.verticalCenter: parent.verticalCenter
+                text: "Keys"
+                color: "#ffffff"
+                font.pixelSize: 13
+                font.weight: Font.DemiBold
+            }
         }
         MouseArea {
             anchors.fill: parent
@@ -120,7 +125,11 @@ Item {
                 Rectangle {
                     width: 78; height: 28; radius: 10
                     color: "#1e2433"; border.color: "#334155"
-                    Text { anchors.centerIn: parent; text: "⌄ Hide"; color: "#e2e8f0"; font.pixelSize: 12; font.weight: Font.DemiBold }
+                    Row {
+                        anchors.centerIn: parent; spacing: 2
+                        MaterialIcon { anchors.verticalCenter: parent.verticalCenter; name: "expand_more"; size: 20; color: "#e2e8f0" }
+                        Text { anchors.verticalCenter: parent.verticalCenter; text: "Hide"; color: "#e2e8f0"; font.pixelSize: 12; font.weight: Font.DemiBold }
+                    }
                     MouseArea {
                         anchors.fill: parent
                         onClicked: {
@@ -177,10 +186,17 @@ Item {
                     Layout.preferredWidth: 54; Layout.fillHeight: true; radius: 8
                     color: (!kbRoot.symbols && kbRoot.shifted) ? kbRoot.accentColor : "#262d3d"
                     Text {
+                        visible: kbRoot.symbols
                         anchors.centerIn: parent
-                        text: kbRoot.symbols ? "#" : "⇧"
-                        color: (!kbRoot.symbols && kbRoot.shifted) ? "#0b0e14" : "#ffffff"
+                        text: "#"
+                        color: "#ffffff"
                         font.pixelSize: 16; font.weight: Font.Bold
+                    }
+                    MaterialIcon {
+                        visible: !kbRoot.symbols
+                        anchors.centerIn: parent
+                        name: "shift"; size: 22
+                        color: kbRoot.shifted ? "#0b0e14" : "#ffffff"
                     }
                     MouseArea {
                         anchors.fill: parent
@@ -205,7 +221,7 @@ Item {
                 Rectangle {
                     Layout.preferredWidth: 56; Layout.fillHeight: true; radius: 8
                     color: bkMa.pressed ? "#ef4444" : "#262d3d"
-                    Text { anchors.centerIn: parent; text: "⌫"; color: "#ffffff"; font.pixelSize: 16 }
+                    MaterialIcon { anchors.centerIn: parent; name: "backspace"; size: 22; color: "#ffffff" }
                     MouseArea { id: bkMa; anchors.fill: parent; onClicked: kbRoot.pressBackspace() }
                 }
             }
@@ -253,7 +269,11 @@ Item {
                 Rectangle {
                     Layout.preferredWidth: 74; Layout.fillHeight: true; radius: 8
                     color: kbRoot.accentColor
-                    Text { anchors.centerIn: parent; text: "↵ Done"; color: "#0b0e14"; font.pixelSize: 13; font.weight: Font.Bold }
+                    Row {
+                        anchors.centerIn: parent; spacing: 4
+                        MaterialIcon { anchors.verticalCenter: parent.verticalCenter; name: "check"; size: 18; color: "#0b0e14" }
+                        Text { anchors.verticalCenter: parent.verticalCenter; text: "Done"; color: "#0b0e14"; font.pixelSize: 13; font.weight: Font.Bold }
+                    }
                     MouseArea { anchors.fill: parent; onClicked: kbRoot.pressEnter() }
                 }
             }

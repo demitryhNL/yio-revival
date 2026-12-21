@@ -1,6 +1,7 @@
 import QtQuick 2.15
 import QtQuick.Controls 2.15
 import QtQuick.Layouts 1.15
+import ".."   // MaterialIcon.qml (apps/ root, synced next to every app)
 
 Item {
     id: notesRoot
@@ -70,7 +71,7 @@ Item {
             Layout.fillWidth: true
             spacing: 8
             Repeater {
-                model: ["☕ Coffee", "🛒 Groceries", "🎬 Watchlist"]
+                model: ["Coffee", "Groceries", "Watchlist"]
                 delegate: Rectangle {
                     Layout.fillWidth: true
                     height: 36; radius: 12
@@ -102,10 +103,10 @@ Item {
                     anchors.rightMargin: 12
                     spacing: 12
 
-                    Text {
-                        text: modelData.done ? "☑" : "☐"
+                    MaterialIcon {
+                        name: modelData.done ? "check_box" : "check_box_blank"
+                        size: 26
                         color: modelData.done ? "#f59e0b" : "#9aa3b2"
-                        font.pixelSize: 20
                     }
                     Text {
                         text: modelData.text
@@ -117,7 +118,7 @@ Item {
                     }
                     Rectangle {
                         width: 32; height: 32; radius: 10; color: "#262b38"
-                        Text { anchors.centerIn: parent; text: "✕"; color: "#9aa3b2"; font.pixelSize: 14 }
+                        MaterialIcon { anchors.centerIn: parent; name: "close"; size: 18; color: "#9aa3b2" }
                         MouseArea { anchors.fill: parent; onClicked: bridge.deleteNote(modelData.id) }
                     }
                 }

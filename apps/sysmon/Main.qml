@@ -1,5 +1,6 @@
 import QtQuick 2.15
 import QtQuick.Layouts 1.15
+import ".."   // MaterialIcon.qml (apps/ root, synced next to every app)
 
 Item {
     id: sysRoot
@@ -55,8 +56,9 @@ Item {
                 Text { text: "BQ27441 BATTERY FUEL GAUGE (0x55)"; color: "#8e97a8"; font.pixelSize: 12; font.letterSpacing: 1 }
                 RowLayout {
                     Layout.fillWidth: true
+                    MaterialIcon { visible: bridge.state.batteryCharging; name: "bolt"; size: 30; color: "#34d399" }
                     Text {
-                        text: (bridge.state.batteryCharging ? "⚡ " : "") + bridge.state.batteryPct + "%"
+                        text: bridge.state.batteryPct + "%"
                         color: "#34d399"; font.pixelSize: 30; font.weight: Font.Bold
                     }
                     Item { Layout.fillWidth: true }

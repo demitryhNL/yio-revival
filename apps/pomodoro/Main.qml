@@ -1,6 +1,7 @@
 import QtQuick 2.15
 import QtQuick.Controls 2.15
 import QtQuick.Layouts 1.15
+import ".."   // MaterialIcon.qml (apps/ root, synced next to every app)
 
 Item {
     id: pomoRoot
@@ -49,12 +50,16 @@ Item {
         RowLayout {
             Layout.fillWidth: true; spacing: 10
             Repeater {
-                model: [{ id: "focus", lbl: "🍅 Focus (25m)" }, { id: "break", lbl: "☕ Break (5m)" }]
+                model: [{ id: "focus", lbl: "Focus (25m)", ico: "self_improvement" }, { id: "break", lbl: "Break (5m)", ico: "fireplace" }]
                 delegate: Rectangle {
                     Layout.fillWidth: true; height: 46; radius: 14
                     color: pomoRoot.phase === modelData.id ? (modelData.id === "focus" ? "#3b1b26" : "#2e2416") : "#1c202a"
                     border.color: pomoRoot.phase === modelData.id ? (modelData.id === "focus" ? "#f43f5e" : "#f59e0b") : "#2a2f3d"
-                    Text { anchors.centerIn: parent; text: modelData.lbl; color: "#fff"; font.pixelSize: 14; font.weight: Font.Medium }
+                    Row {
+                        anchors.centerIn: parent; spacing: 8
+                        MaterialIcon { anchors.verticalCenter: parent.verticalCenter; name: modelData.ico; size: 20; color: "#ffffff" }
+                        Text { anchors.verticalCenter: parent.verticalCenter; text: modelData.lbl; color: "#fff"; font.pixelSize: 14; font.weight: Font.Medium }
+                    }
                     MouseArea {
                         anchors.fill: parent
                         onClicked: {
@@ -104,7 +109,8 @@ Item {
             color: "#1c202a"; border.color: "#2a2f3d"
             RowLayout {
                 anchors.fill: parent; anchors.leftMargin: 16; anchors.rightMargin: 12
-                Text { text: "💡 Sync Hue (Cool Focus / Warm Break)"; color: "#eef1f6"; font.pixelSize: 14 }
+                MaterialIcon { name: "lightbulb"; size: 22; color: "#fde68a" }
+                Text { Layout.leftMargin: 8; text: "Sync Hue (Cool Focus / Warm Break)"; color: "#eef1f6"; font.pixelSize: 14 }
                 Item { Layout.fillWidth: true }
                 Switch {
                     checked: pomoRoot.syncHue
@@ -120,10 +126,10 @@ Item {
             Rectangle {
                 Layout.fillWidth: true; height: 60; radius: 20
                 color: pomoRoot.phase === "focus" ? "#f43f5e" : "#f59e0b"
-                Text {
-                    anchors.centerIn: parent
-                    text: pomoRoot.running ? "⏸ Pause" : "▶ Start"
-                    color: "#ffffff"; font.pixelSize: 18; font.weight: Font.Bold
+                Row {
+                    anchors.centerIn: parent; spacing: 8
+                    MaterialIcon { anchors.verticalCenter: parent.verticalCenter; name: pomoRoot.running ? "pause" : "play"; size: 28; color: "#ffffff" }
+                    Text { anchors.verticalCenter: parent.verticalCenter; text: pomoRoot.running ? "Pause" : "Start"; color: "#ffffff"; font.pixelSize: 18; font.weight: Font.Bold }
                 }
                 MouseArea {
                     anchors.fill: parent

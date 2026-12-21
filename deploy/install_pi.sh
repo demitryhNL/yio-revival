@@ -55,6 +55,7 @@ echo "[2/6] Installing prebuilt Qt5/QML & Python packages (no compiling on Pi Ze
 sudo apt-get install -y \
   python3-pyqt5 \
   python3-pyqt5.qtquick \
+  libqt5svg5 \
   qml-module-qtquick2 \
   qml-module-qtquick-window2 \
   qml-module-qtquick-layouts \
@@ -63,6 +64,7 @@ sudo apt-get install -y \
   python3-aiohttp \
   python3-zeroconf \
   python3-pip \
+  python3-setuptools \
   python3-venv
 
 echo "[3/6] Copying yio-revival into $APP_DIR and initializing $APPS_DIR..."
@@ -73,7 +75,7 @@ sudo cp -rn "$SCRIPT_DIR/apps/"* "$APPS_DIR/" 2>/dev/null || true
 
 echo "[4/6] Creating virtualenv inheriting system PyQt5 + installing androidtvremote2 & yt-dlp..."
 sudo python3 -m venv --system-site-packages "$APP_DIR/.venv"
-sudo "$APP_DIR/.venv/bin/pip" install --no-cache-dir --upgrade pip
+sudo "$APP_DIR/.venv/bin/pip" install --no-cache-dir --upgrade pip setuptools wheel
 sudo "$APP_DIR/.venv/bin/pip" install --no-cache-dir --extra-index-url https://www.piwheels.org/simple androidtvremote2 yt-dlp ytmusicapi
 sudo "$APP_DIR/.venv/bin/pip" install --no-deps --no-build-isolation -e "$APP_DIR"
 

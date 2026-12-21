@@ -21,7 +21,7 @@ class HueRoom:
     on: bool = False
     brightness: int = 100  # 1..100
     color_hex: str = "#ffbd59"
-    icon: str = "💡"
+    icon: str = "lightbulb"
     light_ids: list[str] = field(default_factory=list)
     scenes: list[HueScene] = field(default_factory=list)
 
@@ -126,21 +126,21 @@ def mirek_to_hex(mirek: int) -> str:
 def guess_room_icon(name: str) -> str:
     n = name.lower()
     if any(k in n for k in ("living", "lounge", "woonkamer", "sofa")):
-        return "🛋️"
+        return "weekend"
     if any(k in n for k in ("tv", "cinema", "media", "backlight", "play")):
-        return "📺"
+        return "tv"
     if any(k in n for k in ("kitchen", "keuken")):
-        return "🍳"
+        return "kitchen"
     if any(k in n for k in ("dining", "eet", "table")):
-        return "🍽️"
+        return "dining"
     if any(k in n for k in ("bed", "slaap", "master")):
-        return "🛏️"
+        return "bed"
     if any(k in n for k in ("bath", "bad")):
-        return "🚿"
+        return "shower"
     if any(k in n for k in ("office", "desk", "study", "werk")):
-        return "💻"
+        return "computer"
     if any(k in n for k in ("hall", "gang", "entry", "porch")):
-        return "🚪"
+        return "door"
     if any(k in n for k in ("garden", "tuin", "patio", "balcon")):
-        return "🌿"
-    return "💡"
+        return "yard"
+    return "lightbulb"

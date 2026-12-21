@@ -1,5 +1,6 @@
 import QtQuick 2.15
 import QtQuick.Layouts 1.15
+import ".."   // MaterialIcon.qml (apps/ root, synced next to every app)
 
 Item {
     id: ambRoot
@@ -43,8 +44,8 @@ Item {
         // Dynamic Hue Mood Cards
         Repeater {
             model: [
-                { id: "fireplace", icon: "🔥", title: "Fireplace Flicker", sub: "Warm amber & ember flicker", accent: "#f97316" },
-                { id: "aurora",    icon: "🌌", title: "Northern Aurora",   sub: "Slow teal, mint & violet drift", accent: "#38d9c0" }
+                { id: "fireplace", icon: "fireplace", title: "Fireplace Flicker", sub: "Warm amber & ember flicker", accent: "#f97316" },
+                { id: "aurora",    icon: "star", title: "Northern Aurora",   sub: "Slow teal, mint & violet drift", accent: "#38d9c0" }
             ]
             delegate: Rectangle {
                 Layout.fillWidth: true
@@ -54,7 +55,7 @@ Item {
                 border.color: modelData.accent
                 RowLayout {
                     anchors.fill: parent; anchors.margins: 16; spacing: 14
-                    Text { text: modelData.icon; font.pixelSize: 30 }
+                    MaterialIcon { name: modelData.icon; size: 34; color: modelData.accent }
                     ColumnLayout {
                         spacing: 2
                         Text { text: modelData.title; color: "#ffffff"; font.pixelSize: 17; font.weight: Font.DemiBold }
@@ -79,7 +80,7 @@ Item {
             ColumnLayout {
                 anchors.fill: parent; anchors.margins: 16; spacing: 12
                 RowLayout {
-                    Text { text: "🌙"; font.pixelSize: 26 }
+                    MaterialIcon { name: "bedtime"; size: 30; color: "#a78bfa" }
                     ColumnLayout {
                         spacing: 2
                         Text { text: "Bedtime Fade + TV Off"; color: "#ffffff"; font.pixelSize: 17; font.weight: Font.DemiBold }

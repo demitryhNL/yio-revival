@@ -1,6 +1,7 @@
 import QtQuick 2.15
 import QtQuick.Controls 2.15
 import QtQuick.Layouts 1.15
+import ".."   // MaterialIcon.qml (apps/ root, synced next to every app)
 
 Item {
     id: ytmRoot
@@ -29,8 +30,9 @@ Item {
                 RowLayout {
                     Layout.fillWidth: true
                     spacing: 6
+                    MaterialIcon { name: heos.loggedIn ? "person" : "music"; size: 18; color: heos.loggedIn ? "#34d399" : "#e2e8f0" }
                     Text {
-                        text: heos.loggedIn ? ("👤 " + (heos.account || "Signed In")) : "🎵 YouTube Music (Guest)"
+                        text: heos.loggedIn ? (heos.account || "Signed In") : "YouTube Music (Guest)"
                         color: heos.loggedIn ? "#34d399" : "#e2e8f0"
                         font.pixelSize: 12
                         font.weight: Font.DemiBold
@@ -61,7 +63,7 @@ Item {
                 RowLayout {
                     Layout.fillWidth: true
                     spacing: 6
-                    Text { text: "🔊"; font.pixelSize: 13 }
+                    MaterialIcon { name: "speaker"; size: 18; color: "#cbd5e1" }
                     Repeater {
                         model: heos.players || []
                         delegate: Rectangle {
@@ -162,7 +164,7 @@ Item {
                     Rectangle {
                         width: 36; height: 36; radius: 12
                         color: modelData.accent || "#ef4444"
-                        Text { anchors.centerIn: parent; text: isNowPlaying ? "🔊" : "▶"; color: "#ffffff"; font.pixelSize: 15 }
+                        MaterialIcon { anchors.centerIn: parent; name: isNowPlaying ? "volume_up" : "play"; size: 22; color: "#ffffff" }
                     }
                     ColumnLayout {
                         Layout.fillWidth: true
@@ -213,28 +215,29 @@ Item {
                     }
                     Rectangle {
                         width: 32; height: 30; radius: 10; color: "#2a2f3d"
-                        Text { anchors.centerIn: parent; text: "⏮"; color: "#ffffff"; font.pixelSize: 13 }
+                        MaterialIcon { anchors.centerIn: parent; name: "skip_previous"; size: 20; color: "#ffffff" }
                         MouseArea { anchors.fill: parent; onClicked: bridge.mediaAction("prev") }
                     }
                     Rectangle {
                         width: 36; height: 30; radius: 10; color: "#ef4444"
-                        Text { anchors.centerIn: parent; text: heos.playState === "play" ? "⏸" : "▶"; color: "#ffffff"; font.pixelSize: 14 }
+                        MaterialIcon { anchors.centerIn: parent; name: heos.playState === "play" ? "pause" : "play"; size: 22; color: "#ffffff" }
                         MouseArea { anchors.fill: parent; onClicked: bridge.mediaAction("play_pause") }
                     }
                     Rectangle {
                         width: 32; height: 30; radius: 10; color: "#2a2f3d"
-                        Text { anchors.centerIn: parent; text: "⏭"; color: "#ffffff"; font.pixelSize: 13 }
+                        MaterialIcon { anchors.centerIn: parent; name: "skip_next"; size: 20; color: "#ffffff" }
                         MouseArea { anchors.fill: parent; onClicked: bridge.mediaAction("next") }
                     }
                     Rectangle {
                         width: 32; height: 30; radius: 10; color: "#2a2f3d"
-                        Text { anchors.centerIn: parent; text: "⏹"; color: "#ffffff"; font.pixelSize: 13 }
+                        MaterialIcon { anchors.centerIn: parent; name: "stop"; size: 20; color: "#ffffff" }
                         MouseArea { anchors.fill: parent; onClicked: bridge.mediaAction("stop") }
                     }
                 }
                 RowLayout {
                     Layout.fillWidth: true; spacing: 8
-                    Text { text: "🔊 " + (heos.volume || 0) + "%"; color: "#cbd5e1"; font.pixelSize: 11 }
+                    MaterialIcon { name: "volume_up"; size: 16; color: "#cbd5e1" }
+                    Text { text: (heos.volume || 0) + "%"; color: "#cbd5e1"; font.pixelSize: 11 }
                     Slider {
                         Layout.fillWidth: true
                         from: 0; to: 100

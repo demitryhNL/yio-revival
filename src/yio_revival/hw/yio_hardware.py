@@ -213,6 +213,10 @@ class YioPiHardware(BaseHardware):
         self._has_haptic = False
         self._has_battery = False
         self._has_apds = False
+        self._pwm_initialized = False
+        self._pwm_enabled = False
+        self._last_hw_brightness: int | None = None
+        self._als_ema: float | None = None
 
     @classmethod
     def try_open(cls, long_press_ms: int = 500) -> "YioPiHardware | None":
@@ -297,8 +301,9 @@ class YioPiHardware(BaseHardware):
             return
         self.asleep = False
         try:
-            self._lcd_cmd(0x29)
             self._lcd_cmd(0x11)
+            time.sleep(0.120)
+            self._lcd_cmd(0x29)
         except OSError as exc:
             log.warning("LCD wake SPI error: %s", exc)
         self.set_brightness(brightness)
@@ -306,6 +311,8 @@ class YioPiHardware(BaseHardware):
     def set_brightness(self, percent: int) -> None:
         percent = max(0, min(100, int(percent)))
         self._brightness = percent
+        if self._pwm_initialized and self._last_hw_brightness == percent:
+            return
         chips = sorted(glob.glob("/sys/class/pwm/pwmchip*"))
         if not chips:
             return
@@ -316,17 +323,40 @@ class YioPiHardware(BaseHardware):
                 with open(os.path.join(chip, "export"), "w", encoding="utf-8") as f:
                     f.write("0")
                 time.sleep(0.05)
-            period_ns = 1_000_000
+            period_ns = 1_000_000  # 1 kHz — flicker-free for Sharp LCD backlight
             duty_ns = int(period_ns * percent / 100)
-            with open(os.path.join(pwm0, "enable"), "w", encoding="utf-8") as f:
-                f.write("0")
-            with open(os.path.join(pwm0, "period"), "w", encoding="utf-8") as f:
-                f.write(str(period_ns))
-            with open(os.path.join(pwm0, "duty_cycle"), "w", encoding="utf-8") as f:
-                f.write(str(duty_ns))
-            if percent > 0:
+            if not self._pwm_initialized:
+                # Configure period once while disabled, then enable cleanly
                 with open(os.path.join(pwm0, "enable"), "w", encoding="utf-8") as f:
-                    f.write("1")
+                    f.write("0")
+                with open(os.path.join(pwm0, "period"), "w", encoding="utf-8") as f:
+                    f.write(str(period_ns))
+                with open(os.path.join(pwm0, "duty_cycle"), "w", encoding="utf-8") as f:
+                    f.write(str(duty_ns))
+                if percent > 0:
+                    with open(os.path.join(pwm0, "enable"), "w", encoding="utf-8") as f:
+                        f.write("1")
+                    self._pwm_enabled = True
+                else:
+                    self._pwm_enabled = False
+                self._pwm_initialized = True
+            else:
+                # Update duty_cycle live without turning enable off -> zero flicker!
+                if percent == 0:
+                    if self._pwm_enabled:
+                        with open(os.path.join(pwm0, "duty_cycle"), "w", encoding="utf-8") as f:
+                            f.write("0")
+                        with open(os.path.join(pwm0, "enable"), "w", encoding="utf-8") as f:
+                            f.write("0")
+                        self._pwm_enabled = False
+                else:
+                    with open(os.path.join(pwm0, "duty_cycle"), "w", encoding="utf-8") as f:
+                        f.write(str(duty_ns))
+                    if not self._pwm_enabled:
+                        with open(os.path.join(pwm0, "enable"), "w", encoding="utf-8") as f:
+                            f.write("1")
+                        self._pwm_enabled = True
+            self._last_hw_brightness = percent
         except OSError as exc:
             log.warning("Backlight PWM error: %s", exc)
 
@@ -416,7 +446,7 @@ class YioPiHardware(BaseHardware):
                         self.on_button(ev)
             except OSError as exc:
                 log.warning("Button poll error: %s", exc)
-            await asyncio.sleep(0.025)  # 40 Hz responsive polling
+            await asyncio.sleep(0.05)  # 20 Hz responsive polling (friendly to bit-banged i2c-gpio)
 
     async def _poll_sensors_loop(self) -> None:
         tick = 0
@@ -426,11 +456,17 @@ class YioPiHardware(BaseHardware):
                     pdata = self.bus.read_reg8(ADDR_APDS9960, 0x9C)
                     if self.asleep and pdata > 40 and self.on_proximity_wake:
                         self.on_proximity_wake()
-                    if not self.asleep and tick % 6 == 0 and self.on_ambient_light:
+                    if not self.asleep and tick % 8 == 0 and self.on_ambient_light:
                         clear_lux = self.bus.read_reg16_le(ADDR_APDS9960, 0x94)
-                        # Map raw clear channel (~0..1000) to comfortable 20..100% PWM
-                        pct = max(20, min(100, int(20 + (min(clear_lux, 800) / 800) * 80)))
-                        self.on_ambient_light(pct)
+                        # Map raw clear channel (~0..800) to comfortable 25..100% PWM with smoothing
+                        target = max(25.0, min(100.0, 25.0 + (min(clear_lux, 800) / 800.0) * 75.0))
+                        if self._als_ema is None:
+                            self._als_ema = target
+                        else:
+                            self._als_ema = self._als_ema * 0.7 + target * 0.3
+                        pct = int(round(self._als_ema))
+                        if self._last_hw_brightness is None or abs(pct - self._last_hw_brightness) >= 3:
+                            self.on_ambient_light(pct)
 
                 if tick % 20 == 0:
                     bat = self._read_battery()

@@ -2,7 +2,7 @@
   "id": "timer",
   "name": "Smart Timer",
   "subtitle": "Haptic + Hue blink",
-  "icon": "⏱️",
+  "icon": "timer",
   "accent_hex": "#38bdf8",
   "entry": "Main.qml",
   "status": "installed"

@@ -21,6 +21,13 @@ Window {
     property bool editAppsMode: false
     property var cfg: bridge.state.settings || ({})
     property color accentColor: (cfg && cfg.accentHex) ? cfg.accentHex : "#38bdf8"
+    function hexAlpha(hex, a) {
+        var h = String(hex || "#38bdf8").replace("#", "")
+        if (h.length !== 6) return "#5538bdf8"
+        var aa = Math.max(0, Math.min(255, Math.round(a * 255))).toString(16)
+        if (aa.length < 2) aa = "0" + aa
+        return "#" + aa + h
+    }
     property var activeRoom: null
     property var activeAppSlot: null
     property string activeLocalAppQml: ""
@@ -112,9 +119,13 @@ Window {
                 }
                 Text { text: "TV"; color: "#9aa3b2"; font.pixelSize: 13 }
 
-                Text {
+                MaterialIcon {
                     Layout.leftMargin: 12
-                    text: (bridge.state.batteryCharging ? "⚡ " : "") + bridge.state.batteryPct + "%"
+                    visible: bridge.state.batteryCharging
+                    name: "bolt"; size: 16; color: "#facc15"
+                }
+                Text {
+                    text: bridge.state.batteryPct + "%"
                     color: bridge.state.batteryPct <= 15 ? "#f87171" : "#eef1f6"
                     font.pixelSize: 15
                     font.weight: Font.Medium
@@ -188,8 +199,9 @@ Window {
                             RowLayout {
                                 anchors.fill: parent
                                 anchors.leftMargin: 12; anchors.rightMargin: 10
+                                MaterialIcon { name: "cloud"; size: 16; color: "#cbd5e1" }
                                 Text {
-                                    text: "☁️ " + ((bridge.state.wallpaper && bridge.state.wallpaper.title) || "Daily Cloud Photo")
+                                    text: ((bridge.state.wallpaper && bridge.state.wallpaper.title) || "Daily Cloud Photo")
                                     color: "#e2e8f0"
                                     font.pixelSize: 12
                                     elide: Text.ElideRight
@@ -200,7 +212,7 @@ Window {
                         Rectangle {
                             width: 34; height: 34; radius: 17
                             color: "#88121620"; border.color: "#33ffffff"
-                            Text { anchors.centerIn: parent; text: "↻"; color: "#ffffff"; font.pixelSize: 15 }
+                            MaterialIcon { anchors.centerIn: parent; name: "refresh"; size: 20; color: "#ffffff" }
                             MouseArea {
                                 anchors.fill: parent
                                 onClicked: {
@@ -234,17 +246,22 @@ Window {
                                 radius: 12
                                 color: "#88121620"
                                 border.color: "#33ffffff"
-                                implicitWidth: homeWeatherTxt.implicitWidth + 18
+                                implicitWidth: homeWeatherTxt.implicitWidth + 50
                                 implicitHeight: 28
-                                Text {
-                                    id: homeWeatherTxt
+                                Row {
                                     anchors.centerIn: parent
-                                    property var w: bridge.state.weather || ({})
-                                    property int tC: w.tempC !== undefined ? w.tempC : 18
-                                    property string tStr: (root.cfg.tempUnit === "F") ? (Math.round(tC * 9 / 5 + 32) + "°F") : (tC + "°C")
-                                    text: (w.icon || "⛅") + " " + tStr + " • " + (root.cfg.weatherCity || "Doetinchem")
-                                    color: "#f8fafc"
-                                    font.pixelSize: 12
+                                    spacing: 6
+                                    MaterialIcon { anchors.verticalCenter: parent.verticalCenter; name: homeWeatherTxt.w.icon || "partly_cloudy"; size: 18; color: "#fde68a" }
+                                    Text {
+                                        id: homeWeatherTxt
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        property var w: bridge.state.weather || ({})
+                                        property int tC: w.tempC !== undefined ? w.tempC : 18
+                                        property string tStr: (root.cfg.tempUnit === "F") ? (Math.round(tC * 9 / 5 + 32) + "°F") : (tC + "°C")
+                                        text: tStr + " • " + (root.cfg.weatherCity || "Doetinchem")
+                                        color: "#f8fafc"
+                                        font.pixelSize: 12
+                                    }
                                 }
                             }
                         }
@@ -272,10 +289,10 @@ Window {
                                 Rectangle {
                                     width: 40; height: 40; radius: 12
                                     color: (bridge.state.media && bridge.state.media.accentHex) ? bridge.state.media.accentHex : "#ef4444"
-                                    Text {
+                                    MaterialIcon {
                                         anchors.centerIn: parent
-                                        text: (bridge.state.media && bridge.state.media.kind === "heos") ? "🎵" : "📺"
-                                        font.pixelSize: 20
+                                        name: (bridge.state.media && bridge.state.media.kind === "heos") ? "music" : "tv"
+                                        size: 24; color: "#ffffff"
                                     }
                                 }
                                 ColumnLayout {
@@ -299,7 +316,7 @@ Window {
                                 }
                                 Rectangle {
                                     width: 30; height: 30; radius: 10; color: "#283044"
-                                    Text { anchors.centerIn: parent; text: "⏹"; color: "#cbd5e1"; font.pixelSize: 12 }
+                                    MaterialIcon { anchors.centerIn: parent; name: "stop"; size: 20; color: "#cbd5e1" }
                                     MouseArea { anchors.fill: parent; onClicked: bridge.mediaAction("stop") }
                                 }
                             }
@@ -308,11 +325,11 @@ Window {
                                 spacing: 8
                                 Repeater {
                                     model: [
-                                        { act: "prev",       lbl: "⏮" },
-                                        { act: "play_pause", lbl: (bridge.state.media && bridge.state.media.playing) ? "⏸ Pause" : "▶ Play" },
-                                        { act: "next",       lbl: "⏭" },
-                                        { act: "vol_down",   lbl: "🔉" },
-                                        { act: "vol_up",     lbl: "🔊" }
+                                        { act: "prev",       ico: "skip_previous" },
+                                        { act: "play_pause", ico: (bridge.state.media && bridge.state.media.playing) ? "pause" : "play" },
+                                        { act: "next",       ico: "skip_next" },
+                                        { act: "vol_down",   ico: "volume_down" },
+                                        { act: "vol_up",     ico: "volume_up" }
                                     ]
                                     delegate: Rectangle {
                                         Layout.fillWidth: modelData.act === "play_pause"
@@ -320,12 +337,11 @@ Window {
                                         Layout.preferredHeight: 34
                                         radius: 12
                                         color: modelData.act === "play_pause" ? root.accentColor : "#262d3d"
-                                        Text {
+                                        MaterialIcon {
                                             anchors.centerIn: parent
-                                            text: modelData.lbl
+                                            name: modelData.ico
+                                            size: modelData.act === "play_pause" ? 26 : 22
                                             color: modelData.act === "play_pause" ? "#0b0e14" : "#ffffff"
-                                            font.pixelSize: 13
-                                            font.weight: Font.DemiBold
                                         }
                                         MouseArea { anchors.fill: parent; onClicked: bridge.mediaAction(modelData.act) }
                                     }
@@ -415,7 +431,7 @@ Window {
                                 clip: true
                                 color: modelData.on ? "#22252e" : "#181a21"
                                 border.width: 1.5
-                                border.color: modelData.on ? Qt.rgba(Qt.color(modelData.colorHex).r, Qt.color(modelData.colorHex).g, Qt.color(modelData.colorHex).b, 0.55) : "#262a34"
+                                border.color: modelData.on ? root.hexAlpha(modelData.colorHex, 0.55) : "#262a34"
 
                                 property int localBri: modelData.brightness
                                 property bool dragging: false
@@ -433,7 +449,7 @@ Window {
                                     anchors.bottom: parent.bottom
                                     anchors.left: parent.left
                                     width: modelData.on ? parent.width * (pill.localBri / 100.0) : 0
-                                    color: Qt.rgba(Qt.color(modelData.colorHex).r, Qt.color(modelData.colorHex).g, Qt.color(modelData.colorHex).b, 0.34)
+                                    color: root.hexAlpha(modelData.colorHex, 0.34)
                                 }
 
                                 // Drag-to-dim & tap-to-toggle interaction
@@ -477,9 +493,10 @@ Window {
 
                                     RowLayout {
                                         Layout.fillWidth: true
-                                        Text {
-                                            text: modelData.icon
-                                            font.pixelSize: 24
+                                        MaterialIcon {
+                                            name: modelData.icon
+                                            size: 28
+                                            color: modelData.on ? "#fde68a" : "#8891a2"
                                         }
                                         Item { Layout.fillWidth: true }
                                         Rectangle {
@@ -536,10 +553,10 @@ Window {
 
                         Repeater {
                             model: [
-                                { id: "movie",   icon: "🎬", title: "Movie Mode", sub: "TV + 15%" },
-                                { id: "bright",  icon: "☀️", title: "Bright",     sub: "All 100%" },
-                                { id: "relax",   icon: "🕯️", title: "Relax",      sub: "Warm 45%" },
-                                { id: "all_off", icon: "🌙", title: "All Off",    sub: "Lights out" }
+                                { id: "movie",   icon: "movie", title: "Movie Mode", sub: "TV + 15%" },
+                                { id: "bright",  icon: "wb_sunny", title: "Bright",     sub: "All 100%" },
+                                { id: "relax",   icon: "relax", title: "Relax",      sub: "Warm 45%" },
+                                { id: "all_off", icon: "bedtime", title: "All Off",    sub: "Lights out" }
                             ]
                             delegate: Rectangle {
                                 Layout.fillWidth: true
@@ -551,7 +568,7 @@ Window {
                                     anchors.fill: parent
                                     anchors.margins: 14
                                     spacing: 12
-                                    Text { text: modelData.icon; font.pixelSize: 22 }
+                                    MaterialIcon { name: modelData.icon; size: 26; color: root.accentColor }
                                     ColumnLayout {
                                         spacing: 1
                                         Text { text: modelData.title; color: "#ffffff"; font.pixelSize: 15; font.weight: Font.Medium }
@@ -612,7 +629,11 @@ Window {
                                 Rectangle {
                                     width: 96; height: 42; radius: 14
                                     color: pwrMa.pressed ? "#3b4254" : "#2b3140"
-                                    Text { anchors.centerIn: parent; text: "⏻ Power"; color: "#ffffff"; font.pixelSize: 14; font.weight: Font.Medium }
+                                    Row {
+                                        anchors.centerIn: parent; spacing: 6
+                                        MaterialIcon { anchors.verticalCenter: parent.verticalCenter; name: "power"; size: 18; color: "#ffffff" }
+                                        Text { anchors.verticalCenter: parent.verticalCenter; text: "Power"; color: "#ffffff"; font.pixelSize: 14; font.weight: Font.Medium }
+                                    }
                                     MouseArea { id: pwrMa; anchors.fill: parent; onClicked: bridge.sendTvKey("POWER") }
                                 }
                             }
@@ -622,7 +643,7 @@ Window {
                                 spacing: 10
                                 Rectangle {
                                     width: 48; height: 40; radius: 12; color: "#2b3140"
-                                    Text { anchors.centerIn: parent; text: bridge.state.tvMuted ? "🔇" : "🔊"; font.pixelSize: 16 }
+                                    MaterialIcon { anchors.centerIn: parent; name: bridge.state.tvMuted ? "volume_off" : "volume_up"; size: 22; color: "#ffffff" }
                                     MouseArea { anchors.fill: parent; onClicked: bridge.sendTvKey("MUTE") }
                                 }
                                 Rectangle {
@@ -667,7 +688,7 @@ Window {
                                 Layout.preferredHeight: 82
                                 radius: 22
                                 color: tvAppMa.pressed ? "#2a3040" : "#1c202a"
-                                border.color: Qt.rgba(Qt.color(modelData.accent).r, Qt.color(modelData.accent).g, Qt.color(modelData.accent).b, 0.45)
+                                border.color: root.hexAlpha(modelData.accent, 0.45)
 
                                 ColumnLayout {
                                     anchors.fill: parent
@@ -758,7 +779,7 @@ Window {
                                 color: appMa.pressed ? "#272d3d" : "#1c202a"
                                 border.color: (root.editAppsMode && modelData.hidden)
                                               ? "#475569"
-                                              : Qt.rgba(Qt.color(modelData.accentHex).r, Qt.color(modelData.accentHex).g, Qt.color(modelData.accentHex).b, 0.45)
+                                              : root.hexAlpha(modelData.accentHex, 0.45)
 
                                 ColumnLayout {
                                     anchors.fill: parent
@@ -766,7 +787,7 @@ Window {
                                     spacing: 6
                                     RowLayout {
                                         Layout.fillWidth: true
-                                        Text { text: modelData.icon; font.pixelSize: 26 }
+                                        MaterialIcon { name: modelData.icon; size: 30; color: modelData.hidden ? "#64748b" : root.accentColor }
                                         Item { Layout.fillWidth: true }
                                         Rectangle {
                                             radius: 10
@@ -840,14 +861,15 @@ Window {
                             spacing: 6
                             RowLayout {
                                 Layout.fillWidth: true
+                                MaterialIcon { name: root.activeAppSlot ? root.activeAppSlot.icon : "apps"; size: 24; color: root.accentColor }
                                 Text {
-                                    text: root.activeAppSlot ? (root.activeAppSlot.icon + " " + root.activeAppSlot.name) : ""
+                                    text: root.activeAppSlot ? root.activeAppSlot.name : ""
                                     color: "#ffffff"; font.pixelSize: 16; font.weight: Font.DemiBold
                                 }
                                 Item { Layout.fillWidth: true }
-                                Text {
-                                    text: "✕"; color: "#9aa3b2"; font.pixelSize: 16
-                                    MouseArea { anchors.fill: parent; onClicked: root.activeAppSlot = null }
+                                MaterialIcon {
+                                    name: "close"; size: 24; color: "#9aa3b2"
+                                    MouseArea { anchors.fill: parent; anchors.margins: -10; onClicked: root.activeAppSlot = null }
                                 }
                             }
                             Text {
@@ -885,11 +907,11 @@ Window {
                         spacing: 6
                         Repeater {
                             model: [
-                                { id: "network", label: "Network" },
-                                { id: "display", label: "Display" },
-                                { id: "buttons", label: "Buttons" },
-                                { id: "style",   label: "Style" },
-                                { id: "system",  label: "System" }
+                                { id: "network", label: "Network", ico: "wifi" },
+                                { id: "display", label: "Display", ico: "wb_sunny" },
+                                { id: "buttons", label: "Buttons", ico: "gamepad" },
+                                { id: "style",   label: "Style",   ico: "palette" },
+                                { id: "system",  label: "System",  ico: "tune" }
                             ]
                             delegate: Rectangle {
                                 Layout.fillWidth: true
@@ -897,12 +919,21 @@ Window {
                                 radius: 14
                                 color: root.settingsSection === modelData.id ? root.accentColor : "#1c202a"
                                 border.color: root.settingsSection === modelData.id ? root.accentColor : "#2a2f3d"
-                                Text {
+                                Row {
                                     anchors.centerIn: parent
-                                    text: modelData.label
-                                    color: root.settingsSection === modelData.id ? "#0b0e14" : "#cbd5e1"
-                                    font.pixelSize: 12
-                                    font.weight: Font.DemiBold
+                                    spacing: 4
+                                    MaterialIcon {
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        name: modelData.ico; size: 16
+                                        color: root.settingsSection === modelData.id ? "#0b0e14" : "#cbd5e1"
+                                    }
+                                    Text {
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        text: modelData.label
+                                        color: root.settingsSection === modelData.id ? "#0b0e14" : "#cbd5e1"
+                                        font.pixelSize: 12
+                                        font.weight: Font.DemiBold
+                                    }
                                 }
                                 MouseArea {
                                     anchors.fill: parent
@@ -1412,17 +1443,21 @@ Window {
                                     Layout.fillWidth: true; spacing: 6
                                     Repeater {
                                         model: [
-                                            { idx: 0, lbl: "🏠 Home" },
-                                            { idx: 1, lbl: "💡 Lights" },
-                                            { idx: 2, lbl: "📺 TV" },
-                                            { idx: 3, lbl: "🧩 Apps" }
+                                            { idx: 0, lbl: "Home",   ico: "home" },
+                                            { idx: 1, lbl: "Lights", ico: "lightbulb" },
+                                            { idx: 2, lbl: "TV",     ico: "tv" },
+                                            { idx: 3, lbl: "Apps",   ico: "apps" }
                                         ]
                                         delegate: Rectangle {
                                             Layout.fillWidth: true; Layout.preferredHeight: 34; radius: 10
                                             property bool active: (root.cfg.defaultTab || 0) === modelData.idx
                                             color: active ? root.accentColor : "#12151c"
                                             border.color: active ? root.accentColor : "#2e3545"
-                                            Text { anchors.centerIn: parent; text: modelData.lbl; color: active ? "#0b0e14" : "#cbd5e1"; font.pixelSize: 11; font.weight: Font.DemiBold }
+                                            Row {
+                                                anchors.centerIn: parent; spacing: 4
+                                                MaterialIcon { anchors.verticalCenter: parent.verticalCenter; name: modelData.ico; size: 15; color: active ? "#0b0e14" : "#cbd5e1" }
+                                                Text { anchors.verticalCenter: parent.verticalCenter; text: modelData.lbl; color: active ? "#0b0e14" : "#cbd5e1"; font.pixelSize: 11; font.weight: Font.DemiBold }
+                                            }
                                             MouseArea { anchors.fill: parent; onClicked: bridge.updateSetting("ui", "default_tab", modelData.idx) }
                                         }
                                     }
@@ -1591,8 +1626,10 @@ Window {
 
                     RowLayout {
                         Layout.fillWidth: true
+                        MaterialIcon { name: root.activeRoom ? root.activeRoom.icon : "lightbulb"; size: 28; color: "#fde68a" }
                         Text {
-                            text: root.activeRoom ? (root.activeRoom.icon + " " + root.activeRoom.name) : ""
+                            Layout.leftMargin: 8
+                            text: root.activeRoom ? root.activeRoom.name : ""
                             color: "#ffffff"; font.pixelSize: 20; font.weight: Font.Bold
                         }
                         Item { Layout.fillWidth: true }
@@ -1829,7 +1866,7 @@ Window {
                                     Layout.fillWidth: true
                                     spacing: 2
                                     Text {
-                                        text: (modelData.active ? "✓ " : "") + modelData.ssid
+                                        text: modelData.ssid
                                         color: modelData.active ? "#34d399" : "#ffffff"
                                         font.pixelSize: 15
                                         font.weight: Font.DemiBold
@@ -1842,8 +1879,10 @@ Window {
                                         font.pixelSize: 12
                                     }
                                 }
+                                MaterialIcon { visible: modelData.active; name: "check"; size: 18; color: "#34d399" }
+                                MaterialIcon { name: "wifi"; size: 18; color: "#cbd5e1" }
                                 Text {
-                                    text: "📶 " + modelData.signal + "%"
+                                    text: modelData.signal + "%"
                                     color: "#cbd5e1"
                                     font.pixelSize: 13
                                 }
@@ -1921,22 +1960,32 @@ Window {
 
                 Repeater {
                     model: [
-                        { idx: 0, icon: "🏠", label: "Home" },
-                        { idx: 1, icon: "💡", label: "Lights" },
-                        { idx: 2, icon: "📺", label: "TV" },
-                        { idx: 3, icon: "🧩", label: "Apps" },
-                        { idx: 4, icon: "⚙️", label: "Setup" }
+                        { idx: 0, icon: "home",      label: "Home" },
+                        { idx: 1, icon: "lightbulb", label: "Lights" },
+                        { idx: 2, icon: "tv",        label: "TV" },
+                        { idx: 3, icon: "apps",      label: "Apps" },
+                        { idx: 4, icon: "settings",  label: "Setup" }
                     ]
                     delegate: Rectangle {
                         Layout.fillWidth: true
                         Layout.fillHeight: true
                         radius: 14
-                        color: root.currentTab === modelData.idx ? "#242936" : "transparent"
+                        color: "transparent"
 
                         ColumnLayout {
                             anchors.centerIn: parent
-                            spacing: 2
-                            Text { text: modelData.icon; font.pixelSize: 19; Layout.alignment: Qt.AlignHCenter }
+                            spacing: 3
+                            // Material You active "pill" indicator behind the icon
+                            Rectangle {
+                                Layout.alignment: Qt.AlignHCenter
+                                Layout.preferredWidth: 58; Layout.preferredHeight: 30; radius: 15
+                                color: root.currentTab === modelData.idx ? Qt.rgba(root.accentColor.r, root.accentColor.g, root.accentColor.b, 0.28) : "transparent"
+                                MaterialIcon {
+                                    anchors.centerIn: parent
+                                    name: modelData.icon; size: 24
+                                    color: root.currentTab === modelData.idx ? "#ffffff" : "#80899a"
+                                }
+                            }
                             Text {
                                 text: modelData.label
                                 color: root.currentTab === modelData.idx ? "#ffffff" : "#80899a"

@@ -2,7 +2,7 @@
   "id": "weather",
   "name": "Weather",
   "subtitle": "Temp & rain",
-  "icon": "🌦️",
+  "icon": "weather",
   "accent_hex": "#60a5fa",
   "entry": "Main.qml",
   "status": "installed"

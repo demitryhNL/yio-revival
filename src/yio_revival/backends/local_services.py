@@ -166,21 +166,21 @@ async function del(id){await fetch('/api/notes/'+id,{method:'DELETE'});load()}lo
 # WEATHER SERVICE (Open-Meteo — Free, Zero API Key)
 # =============================================================================
 WMO_WEATHER = {
-    0: ("Clear", "☀️"),
-    1: ("Mainly Clear", "🌤️"),
-    2: ("Partly Cloudy", "⛅"),
-    3: ("Overcast", "☁️"),
-    45: ("Fog", "🌫️"),
-    48: ("Rime Fog", "🌫️"),
-    51: ("Light Drizzle", "🌦️"),
-    53: ("Drizzle", "🌦️"),
-    55: ("Dense Drizzle", "🌧️"),
-    61: ("Light Rain", "🌦️"),
-    63: ("Rain", "🌧️"),
-    65: ("Heavy Rain", "🌧️"),
-    71: ("Snow", "❄️"),
-    80: ("Showers", "🌦️"),
-    95: ("Thunderstorm", "⛈️"),
+    0: ("Clear", "wb_sunny"),
+    1: ("Mainly Clear", "partly_cloudy"),
+    2: ("Partly Cloudy", "partly_cloudy"),
+    3: ("Overcast", "cloud"),
+    45: ("Fog", "foggy"),
+    48: ("Rime Fog", "foggy"),
+    51: ("Light Drizzle", "rainy"),
+    53: ("Drizzle", "rainy"),
+    55: ("Dense Drizzle", "rainy"),
+    61: ("Light Rain", "rainy"),
+    63: ("Rain", "rainy"),
+    65: ("Heavy Rain", "rainy"),
+    71: ("Snow", "snowy"),
+    80: ("Showers", "rainy"),
+    95: ("Thunderstorm", "thunderstorm"),
 }
 
 
@@ -197,16 +197,16 @@ class WeatherService:
             "tempC": 7,
             "feelsC": 4,
             "condition": "Partly Cloudy",
-            "icon": "⛅",
+            "icon": "partly_cloudy",
             "rainChance": 25,
             "windKmh": 18,
             "hourly": [
-                {"hour": "Now", "temp": 7, "rain": 20, "icon": "⛅"},
-                {"hour": "+1h", "temp": 7, "rain": 35, "icon": "🌦️"},
-                {"hour": "+2h", "temp": 6, "rain": 60, "icon": "🌧️"},
-                {"hour": "+3h", "temp": 6, "rain": 40, "icon": "🌦️"},
-                {"hour": "+4h", "temp": 5, "rain": 15, "icon": "☁️"},
-                {"hour": "+5h", "temp": 5, "rain": 10, "icon": "☁️"},
+                {"hour": "Now", "temp": 7, "rain": 20, "icon": "partly_cloudy"},
+                {"hour": "+1h", "temp": 7, "rain": 35, "icon": "rainy"},
+                {"hour": "+2h", "temp": 6, "rain": 60, "icon": "rainy"},
+                {"hour": "+3h", "temp": 6, "rain": 40, "icon": "rainy"},
+                {"hour": "+4h", "temp": 5, "rain": 15, "icon": "cloud"},
+                {"hour": "+5h", "temp": 5, "rain": 10, "icon": "cloud"},
             ],
         }
 
@@ -231,7 +231,7 @@ class WeatherService:
 
             cur = raw.get("current", {})
             wcode = int(cur.get("weather_code", 2))
-            cond, icon = WMO_WEATHER.get(wcode, ("Cloudy", "☁️"))
+            cond, icon = WMO_WEATHER.get(wcode, ("Cloudy", "cloud"))
             hourly = raw.get("hourly", {})
             times = hourly.get("time", [])
             temps = hourly.get("temperature_2m", [])
@@ -240,7 +240,7 @@ class WeatherService:
 
             slots = []
             for idx in range(min(6, len(times), len(temps), len(rains), len(codes))):
-                _, hicon = WMO_WEATHER.get(int(codes[idx]), ("Cloudy", "☁️"))
+                _, hicon = WMO_WEATHER.get(int(codes[idx]), ("Cloudy", "cloud"))
                 slots.append(
                     {
                         "hour": str(times[idx])[-5:],

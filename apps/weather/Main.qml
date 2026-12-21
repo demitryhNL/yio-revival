@@ -1,5 +1,6 @@
 import QtQuick 2.15
 import QtQuick.Layouts 1.15
+import ".."   // MaterialIcon.qml (apps/ root, synced next to every app)
 
 Item {
     id: weatherRoot
@@ -31,7 +32,11 @@ Item {
                     Item { Layout.fillWidth: true }
                     Rectangle {
                         width: 78; height: 32; radius: 10; color: "#22324a"
-                        Text { anchors.centerIn: parent; text: "↻ Sync"; color: "#e0f2fe"; font.pixelSize: 13 }
+                        Row {
+                            anchors.centerIn: parent; spacing: 4
+                            MaterialIcon { anchors.verticalCenter: parent.verticalCenter; name: "refresh"; size: 18; color: "#e0f2fe" }
+                            Text { anchors.verticalCenter: parent.verticalCenter; text: "Sync"; color: "#e0f2fe"; font.pixelSize: 13 }
+                        }
                         MouseArea { anchors.fill: parent; onClicked: { bridge.haptic("click"); bridge.refreshWeather() } }
                     }
                 }
@@ -39,7 +44,7 @@ Item {
                 RowLayout {
                     Layout.fillWidth: true
                     spacing: 16
-                    Text { text: w.icon || "⛅"; font.pixelSize: 64 }
+                    MaterialIcon { name: w.icon || "partly_cloudy"; size: 72; color: "#fde68a" }
                     ColumnLayout {
                         spacing: 2
                         Text { text: (w.tempC !== undefined ? w.tempC : 7) + "°C"; color: "#ffffff"; font.pixelSize: 48; font.weight: Font.Bold }
@@ -51,8 +56,16 @@ Item {
                     Layout.fillWidth: true
                     spacing: 18
                     Text { text: "Feels " + (w.feelsC !== undefined ? w.feelsC : 5) + "°C"; color: "#94a3b8"; font.pixelSize: 14 }
-                    Text { text: "💧 " + (w.rainChance || 0) + "%"; color: "#7dd3fc"; font.pixelSize: 14 }
-                    Text { text: "💨 " + (w.windKmh || 0) + " km/h"; color: "#94a3b8"; font.pixelSize: 14 }
+                    Row {
+                        spacing: 4
+                        MaterialIcon { anchors.verticalCenter: parent.verticalCenter; name: "water_drop"; size: 18; color: "#7dd3fc" }
+                        Text { anchors.verticalCenter: parent.verticalCenter; text: (w.rainChance || 0) + "%"; color: "#7dd3fc"; font.pixelSize: 14 }
+                    }
+                    Row {
+                        spacing: 4
+                        MaterialIcon { anchors.verticalCenter: parent.verticalCenter; name: "air"; size: 18; color: "#94a3b8" }
+                        Text { anchors.verticalCenter: parent.verticalCenter; text: (w.windKmh || 0) + " km/h"; color: "#94a3b8"; font.pixelSize: 14 }
+                    }
                 }
             }
         }
