@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import ssl
 from pathlib import Path
 from typing import Any, Callable
 
@@ -116,6 +117,27 @@ class AndroidTvRemoteV2Client(BaseTvClient):
         self.cert_file = cert_file
         self.key_file = key_file
         self._remote: Any = None
+        self._pair_lock = asyncio.Lock()
+
+    def _clear_invalid_cert_pair(self) -> None:
+        """Delete stale/corrupt/mismatched cert+key files so androidtvremote2 regenerates a clean pair."""
+        cert_p = Path(self.cert_file)
+        key_p = Path(self.key_file)
+        cert_p.parent.mkdir(parents=True, exist_ok=True)
+        if not cert_p.exists() and not key_p.exists():
+            return
+        if cert_p.exists() != key_p.exists():
+            log.warning("Removing incomplete Android TV cert/key pair")
+            cert_p.unlink(missing_ok=True)
+            key_p.unlink(missing_ok=True)
+            return
+        try:
+            ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+            ctx.load_cert_chain(str(cert_p), str(key_p))
+        except Exception as exc:
+            log.warning("Removing mismatched/corrupt Android TV cert/key pair (%s)", exc)
+            cert_p.unlink(missing_ok=True)
+            key_p.unlink(missing_ok=True)
 
     def _build_remote(self, host: str):
         from androidtvremote2 import AndroidTVRemote
@@ -217,14 +239,28 @@ class AndroidTvRemoteV2Client(BaseTvClient):
 
     async def start_pairing(self, host: str) -> tuple[bool, str]:
         self.state.host = host.strip()
-        try:
-            await self.stop()
-            self._remote = self._build_remote(self.state.host)
-            await self._remote.async_generate_cert_if_missing()
-            await self._remote.async_start_pairing()
-            return (True, "Check TV screen for 6-digit PIN")
-        except Exception as exc:
-            return (False, f"Pairing start failed: {exc}")
+        async with self._pair_lock:
+            try:
+                await self.stop()
+                self._clear_invalid_cert_pair()
+                self._remote = self._build_remote(self.state.host)
+                await self._remote.async_generate_cert_if_missing()
+                await self._remote.async_start_pairing()
+                return (True, "Check TV screen for 6-digit PIN")
+            except ssl.SSLError as exc:
+                # One clean retry with freshly regenerated cert/key pair
+                log.warning("Android TV SSL error (%s); regenerating cert/key pair", exc)
+                Path(self.cert_file).unlink(missing_ok=True)
+                Path(self.key_file).unlink(missing_ok=True)
+                try:
+                    self._remote = self._build_remote(self.state.host)
+                    await self._remote.async_generate_cert_if_missing()
+                    await self._remote.async_start_pairing()
+                    return (True, "Check TV screen for 6-digit PIN")
+                except Exception as exc2:
+                    return (False, f"Pairing start failed: {exc2}")
+            except Exception as exc:
+                return (False, f"Pairing start failed: {exc}")
 
     async def finish_pairing(self, pin: str) -> tuple[bool, str]:
         if not self._remote:
