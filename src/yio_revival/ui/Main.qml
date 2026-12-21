@@ -395,7 +395,6 @@ Window {
             // -----------------------------------------------------------------
             Flickable {
                 anchors.fill: parent
-                boundsBehavior: Flickable.StopAtBounds
                 anchors.margins: 16
                 visible: root.currentTab === 1
                 contentWidth: width
@@ -628,7 +627,6 @@ Window {
             // -----------------------------------------------------------------
             Flickable {
                 anchors.fill: parent
-                boundsBehavior: Flickable.StopAtBounds
                 anchors.margins: 16
                 visible: root.currentTab === 2
                 contentWidth: width
@@ -751,7 +749,6 @@ Window {
             // -----------------------------------------------------------------
             Flickable {
                 anchors.fill: parent
-                boundsBehavior: Flickable.StopAtBounds
                 anchors.margins: 16
                 visible: root.currentTab === 3
                 contentWidth: width
@@ -929,7 +926,6 @@ Window {
             // -----------------------------------------------------------------
             Flickable {
                 anchors.fill: parent
-                boundsBehavior: Flickable.StopAtBounds
                 anchors.margins: 16
                 visible: root.currentTab === 4
                 contentWidth: width
