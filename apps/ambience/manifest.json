@@ -1,0 +1,9 @@
+{
+  "id": "ambience",
+  "name": "Ambience",
+  "subtitle": "Hue moods & sleep",
+  "icon": "🌅",
+  "accent_hex": "#fb923c",
+  "entry": "Main.qml",
+  "status": "installed"
+}

@@ -1,0 +1,23 @@
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "yio-revival"
+version = "0.2.0"
+description = "Modern Philips Hue (CLIP v2) + Android TV (Remote v2) + Local Apps firmware for YIO Remote v1"
+requires-python = ">=3.9"
+dependencies = [
+    "aiohttp>=3.9",
+    "androidtvremote2>=0.2.3",
+    "zeroconf>=0.131",
+]
+
+[project.scripts]
+yio-revival = "yio_revival.main:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+yio_revival = ["ui/*.qml", "ui/components/*.qml"]

@@ -1,0 +1,31 @@
+# === YIO Remote v1 Hardware Block ===
+# Make sure `dtoverlay=vc4-kms-v3d` is COMMENTED OUT above!
+
+# Disable audio so PWM0 is exclusively available for GPIO 12 backlight
+dtparam=audio=off
+
+# Sharp 3.5" 480x800 DPI LCD + bit-banged I2C bus (GPIO 10 SDA, GPIO 11 SCL)
+dtoverlay=sharp
+overscan_left=0
+overscan_right=0
+overscan_top=0
+overscan_bottom=0
+framebuffer_width=480
+framebuffer_height=800
+enable_dpi_lcd=1
+display_default_lcd=1
+dpi_group=2
+dpi_mode=87
+dpi_output_format=454678
+hdmi_timings=480 0 16 16 24 800 0 4 2 2 0 0 0 60 0 32000000 6
+
+# Goodix GT9271 capacitive touchscreen (IRQ=GPIO26, RST=GPIO19, addr=0x5D on i2c_gpio)
+dtoverlay=goodix
+
+# Hardware PWM on BCM GPIO 12 (ALT0 = PWM0) for flicker-free LCD backlight
+dtoverlay=pwm,pin=12,func=4
+
+# Keep Pi Zero W boot fast and framebuffer-friendly
+boot_delay=0
+disable_splash=1
+gpu_mem=128

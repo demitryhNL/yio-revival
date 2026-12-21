@@ -1,0 +1,20 @@
+[Unit]
+Description=YIO Remote v1 Revival (Hue + Android TV + Local Apps)
+After=network-online.target systemd-udev-settle.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=root
+WorkingDirectory=/opt/yio/revival
+Environment=QT_QPA_PLATFORM=linuxfb:fb=/dev/fb0
+Environment=QT_QPA_EVDEV_TOUCHSCREEN_PARAMETERS=/dev/input/event0:rotate=90:invertx
+Environment=QT_QUICK_CONTROLS_STYLE=Material
+Environment=QT_QUICK_CONTROLS_MATERIAL_THEME=Dark
+Environment=QT_QUICK_CONTROLS_MATERIAL_ACCENT=#38bdf8
+ExecStart=/opt/yio/revival/.venv/bin/yio-revival
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target

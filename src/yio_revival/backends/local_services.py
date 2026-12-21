@@ -1,0 +1,463 @@
+"""Local backend services powering on-device YIO Remote mini-apps.
+
+Includes:
+  - NotesStore + optional tiny local web UI (http://yio.local:8080/notes)
+  - WeatherService using free Open-Meteo API (zero API key required)
+  - SystemMonitor reading real Raspberry Pi Zero W CPU/RAM/temp/Wi-Fi telemetry
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import socket
+import uuid
+from dataclasses import asdict, dataclass
+from pathlib import Path
+from typing import Any, Callable
+
+log = logging.getLogger(__name__)
+
+
+# =============================================================================
+# NOTES STORE + LOCAL WEB EDITOR (http://yio.local:8080/notes)
+# =============================================================================
+@dataclass
+class NoteItem:
+    id: str
+    text: str
+    done: bool = False
+
+
+class NotesStore:
+    """Persistent JSON checklist with optional tiny aiohttp local web editor."""
+
+    def __init__(self, path: Path) -> None:
+        self.path = path
+        self.items: list[NoteItem] = []
+        self.on_changed: Callable[[], None] | None = None
+        self._runner: Any = None
+        self.load()
+
+    def load(self) -> None:
+        if self.path.exists():
+            try:
+                raw = json.loads(self.path.read_text(encoding="utf-8"))
+                self.items = [
+                    NoteItem(id=str(x["id"]), text=str(x["text"]), done=bool(x.get("done", False)))
+                    for x in raw
+                    if isinstance(x, dict) and "text" in x
+                ]
+                return
+            except Exception:
+                pass
+        self.items = [
+            NoteItem(id="n1", text="Flash spare SD card for YIO", done=False),
+            NoteItem(id="n2", text="Pair Hue Bridge & Android TV", done=False),
+            NoteItem(id="n3", text="Popcorn for movie night", done=True),
+        ]
+
+    def save(self) -> None:
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = self.path.with_suffix(".json.tmp")
+        tmp.write_text(json.dumps([asdict(i) for i in self.items], indent=2), encoding="utf-8")
+        tmp.replace(self.path)
+
+    def _notify(self) -> None:
+        self.save()
+        if self.on_changed:
+            self.on_changed()
+
+    def add(self, text: str) -> NoteItem | None:
+        clean = text.strip()
+        if not clean:
+            return None
+        item = NoteItem(id=uuid.uuid4().hex[:8], text=clean, done=False)
+        self.items.insert(0, item)
+        self._notify()
+        return item
+
+    def toggle(self, item_id: str) -> None:
+        for item in self.items:
+            if item.id == item_id:
+                item.done = not item.done
+                self._notify()
+                return
+
+    def delete(self, item_id: str) -> None:
+        before = len(self.items)
+        self.items = [i for i in self.items if i.id != item_id]
+        if len(self.items) != before:
+            self._notify()
+
+    def clear_done(self) -> None:
+        before = len(self.items)
+        self.items = [i for i in self.items if not i.done]
+        if len(self.items) != before:
+            self._notify()
+
+    def as_list(self) -> list[dict[str, Any]]:
+        return [asdict(i) for i in self.items]
+
+    async def start_web_editor(self, port: int = 8080) -> None:
+        """Serve a tiny mobile-friendly web page at http://<pi-ip>:8080/notes."""
+        try:
+            from aiohttp import web
+        except ImportError:
+            log.info("aiohttp not installed; skipping Notes local web editor")
+            return
+
+        async def index(_request):
+            html = """<!doctype html><html><head><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1">
+<title>YIO Remote Notes</title><style>body{font-family:system-ui;background:#111318;color:#eef1f6;max-width:480px;margin:24px auto;padding:0 16px}
+input{width:72%;padding:10px;border-radius:12px;border:1px solid #333;background:#1c202a;color:#fff}
+button{padding:10px 14px;border-radius:12px;border:0;background:#38bdf8;color:#081018;font-weight:600;cursor:pointer}
+li{display:flex;justify-content:space-between;align-items:center;padding:10px 12px;margin:8px 0;background:#1c202a;border-radius:14px}
+.done{text-decoration:line-through;opacity:.5}</style></head><body><h2>YIO Remote Notes</h2>
+<form id=f><input id=t placeholder="Add item..." required> <button>Add</button></form><ul id=l style="list-style:none;padding:0"></ul>
+<script>async function load(){const d=await(await fetch('/api/notes')).json();l.innerHTML=d.map(i=>`<li class="${i.done?'done':''}"><span onclick="tog('${i.id}')" style="cursor:pointer;flex:1">${i.done?'☑':'☐'} ${i.text}</span><button style="background:#333;color:#fff;padding:4px 8px" onclick="del('${i.id}')">✕</button></li>`).join('')}
+f.onsubmit=async e=>{e.preventDefault();await fetch('/api/notes',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text:t.value})});t.value='';load()};
+async function tog(id){await fetch('/api/notes/'+id+'/toggle',{method:'POST'});load()}
+async function del(id){await fetch('/api/notes/'+id,{method:'DELETE'});load()}load();</script></body></html>"""
+            return web.Response(text=html, content_type="text/html")
+
+        async def get_notes(_request):
+            return web.json_response(self.as_list())
+
+        async def post_note(request):
+            body = await request.json()
+            self.add(str(body.get("text", "")))
+            return web.json_response(self.as_list())
+
+        async def toggle_note(request):
+            self.toggle(request.match_info["id"])
+            return web.json_response(self.as_list())
+
+        async def delete_note(request):
+            self.delete(request.match_info["id"])
+            return web.json_response(self.as_list())
+
+        app = web.Application()
+        app.router.add_get("/notes", index)
+        app.router.add_get("/", index)
+        app.router.add_get("/api/notes", get_notes)
+        app.router.add_post("/api/notes", post_note)
+        app.router.add_post("/api/notes/{id}/toggle", toggle_note)
+        app.router.add_delete("/api/notes/{id}", delete_note)
+
+        try:
+            self._runner = web.AppRunner(app)
+            await self._runner.setup()
+            site = web.TCPSite(self._runner, "0.0.0.0", port)
+            await site.start()
+            log.info("Notes web editor live at http://0.0.0.0:%d/notes", port)
+        except OSError as exc:
+            log.warning("Could not bind Notes web editor on port %d: %s", port, exc)
+            self._runner = None
+
+    async def stop_web_editor(self) -> None:
+        if self._runner:
+            await self._runner.cleanup()
+            self._runner = None
+
+
+# =============================================================================
+# WEATHER SERVICE (Open-Meteo — Free, Zero API Key)
+# =============================================================================
+WMO_WEATHER = {
+    0: ("Clear", "☀️"),
+    1: ("Mainly Clear", "🌤️"),
+    2: ("Partly Cloudy", "⛅"),
+    3: ("Overcast", "☁️"),
+    45: ("Fog", "🌫️"),
+    48: ("Rime Fog", "🌫️"),
+    51: ("Light Drizzle", "🌦️"),
+    53: ("Drizzle", "🌦️"),
+    55: ("Dense Drizzle", "🌧️"),
+    61: ("Light Rain", "🌦️"),
+    63: ("Rain", "🌧️"),
+    65: ("Heavy Rain", "🌧️"),
+    71: ("Snow", "❄️"),
+    80: ("Showers", "🌦️"),
+    95: ("Thunderstorm", "⛈️"),
+}
+
+
+class WeatherService:
+    """Lightweight Open-Meteo weather fetcher with clean offline fallback."""
+
+    def __init__(self, latitude: float = 52.3676, longitude: float = 4.9041, city: str = "Local", mock: bool = False) -> None:
+        self.latitude = latitude
+        self.longitude = longitude
+        self.city = city
+        self.mock = mock
+        self.data: dict[str, Any] = {
+            "city": city,
+            "tempC": 7,
+            "feelsC": 4,
+            "condition": "Partly Cloudy",
+            "icon": "⛅",
+            "rainChance": 25,
+            "windKmh": 18,
+            "hourly": [
+                {"hour": "Now", "temp": 7, "rain": 20, "icon": "⛅"},
+                {"hour": "+1h", "temp": 7, "rain": 35, "icon": "🌦️"},
+                {"hour": "+2h", "temp": 6, "rain": 60, "icon": "🌧️"},
+                {"hour": "+3h", "temp": 6, "rain": 40, "icon": "🌦️"},
+                {"hour": "+4h", "temp": 5, "rain": 15, "icon": "☁️"},
+                {"hour": "+5h", "temp": 5, "rain": 10, "icon": "☁️"},
+            ],
+        }
+
+    async def refresh(self) -> dict[str, Any]:
+        if self.mock:
+            return self.data
+        try:
+            import aiohttp
+
+            url = (
+                "https://api.open-meteo.com/v1/forecast"
+                f"?latitude={self.latitude}&longitude={self.longitude}"
+                "&current=temperature_2m,apparent_temperature,weather_code,wind_speed_10m"
+                "&hourly=temperature_2m,precipitation_probability,weather_code"
+                "&forecast_days=1&timezone=auto"
+            )
+            async with aiohttp.ClientSession() as session:
+                async with session.get(url, timeout=6) as resp:
+                    if resp.status != 200:
+                        return self.data
+                    raw = await resp.json()
+
+            cur = raw.get("current", {})
+            wcode = int(cur.get("weather_code", 2))
+            cond, icon = WMO_WEATHER.get(wcode, ("Cloudy", "☁️"))
+            hourly = raw.get("hourly", {})
+            times = hourly.get("time", [])
+            temps = hourly.get("temperature_2m", [])
+            rains = hourly.get("precipitation_probability", [])
+            codes = hourly.get("weather_code", [])
+
+            slots = []
+            for idx in range(min(6, len(times), len(temps), len(rains), len(codes))):
+                _, hicon = WMO_WEATHER.get(int(codes[idx]), ("Cloudy", "☁️"))
+                slots.append(
+                    {
+                        "hour": str(times[idx])[-5:],
+                        "temp": int(round(float(temps[idx]))),
+                        "rain": int(rains[idx]),
+                        "icon": hicon,
+                    }
+                )
+
+            self.data = {
+                "city": self.city,
+                "tempC": int(round(float(cur.get("temperature_2m", 7)))),
+                "feelsC": int(round(float(cur.get("apparent_temperature", 5)))),
+                "condition": cond,
+                "icon": icon,
+                "rainChance": slots[0]["rain"] if slots else 0,
+                "windKmh": int(round(float(cur.get("wind_speed_10m", 10)))),
+                "hourly": slots or self.data["hourly"],
+            }
+        except Exception as exc:
+            log.debug("Open-Meteo weather fetch skipped/offline: %s", exc)
+        return self.data
+
+
+# =============================================================================
+# SYSTEM & BATTERY MONITOR (Pi Zero W Linux Telemetry)
+# =============================================================================
+def read_system_telemetry() -> dict[str, Any]:
+    """Read lightweight Linux system stats (CPU load, RAM, SoC temp, IP, Wi-Fi)."""
+    cpu_pct = 0
+    try:
+        load1 = float(Path("/proc/loadavg").read_text().split()[0])
+        cpu_pct = max(1, min(100, int(round(load1 * 100))))
+    except OSError:
+        cpu_pct = 12
+
+    mem_used_mb, mem_total_mb = 0, 512
+    try:
+        info = {}
+        for line in Path("/proc/meminfo").read_text().splitlines():
+            parts = line.split()
+            if len(parts) >= 2:
+                info[parts[0].rstrip(":")] = int(parts[1])
+        total_kb = info.get("MemTotal", 524288)
+        avail_kb = info.get("MemAvailable", total_kb // 2)
+        mem_total_mb = total_kb // 1024
+        mem_used_mb = max(0, (total_kb - avail_kb) // 1024)
+    except OSError:
+        mem_used_mb, mem_total_mb = 92, 512
+
+    temp_c = 41.0
+    try:
+        raw_t = int(Path("/sys/class/thermal/thermal_zone0/temp").read_text().strip())
+        temp_c = round(raw_t / 1000.0, 1)
+    except OSError:
+        pass
+
+    ip_addr = "127.0.0.1"
+    try:
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        s.connect(("8.8.8.8", 80))
+        ip_addr = s.getsockname()[0]
+        s.close()
+    except OSError:
+        pass
+
+    wifi_dbm = -54
+    try:
+        for line in Path("/proc/net/wireless").read_text().splitlines():
+            if "wlan" in line:
+                cols = line.split()
+                wifi_dbm = int(float(cols[3].rstrip(".")))
+                break
+    except Exception:
+        pass
+
+    return {
+        "cpuPct": cpu_pct,
+        "memUsedMb": mem_used_mb,
+        "memTotalMb": mem_total_mb,
+        "socTempC": temp_c,
+        "ipAddr": ip_addr,
+        "wifiDbm": wifi_dbm,
+        "hostname": socket.gethostname(),
+    }
+
+
+# =============================================================================
+# WI-FI MANAGER (Raspberry Pi OS NetworkManager `nmcli` + Desktop Mock)
+# =============================================================================
+class WifiService:
+    """Scan and connect to Wi-Fi networks via `nmcli` on Raspberry Pi OS."""
+
+    def __init__(self, mock: bool = False) -> None:
+        self.mock = mock
+        self.connected: bool = True
+        self.ssid: str = "HomeWiFi-2.4G" if mock else ""
+        self.signal: int = 86 if mock else 0
+        self.scanning: bool = False
+        self.networks: list[dict[str, Any]] = [
+            {"ssid": "HomeWiFi-2.4G", "signal": 86, "security": "WPA2", "active": True},
+            {"ssid": "HomeWiFi-Guest", "signal": 72, "security": "WPA2", "active": False},
+            {"ssid": "Ziggo-5A42", "signal": 48, "security": "WPA2", "active": False},
+            {"ssid": "KPN-Box12", "signal": 34, "security": "WPA3", "active": False},
+        ]
+
+    @staticmethod
+    def _parse_nmcli_wifi_list(output: str) -> list[dict[str, Any]]:
+        seen: dict[str, dict[str, Any]] = {}
+        for line in output.splitlines():
+            # nmcli -t escapes literal ':' as '\:'
+            parts = line.replace("\\:", "\x00").split(":")
+            if len(parts) < 4:
+                continue
+            active = parts[0].strip().lower() == "yes"
+            ssid = parts[1].replace("\x00", ":").strip()
+            if not ssid:
+                continue
+            try:
+                sig = int(parts[2].strip())
+            except ValueError:
+                sig = 0
+            sec = parts[3].replace("\x00", ":").strip() or "Open"
+            prev = seen.get(ssid)
+            if not prev or active or sig > prev["signal"]:
+                seen[ssid] = {
+                    "ssid": ssid,
+                    "signal": sig,
+                    "security": sec,
+                    "active": active or bool(prev and prev["active"]),
+                }
+        return sorted(seen.values(), key=lambda n: (not n["active"], -n["signal"], n["ssid"]))
+
+    async def scan(self) -> list[dict[str, Any]]:
+        self.scanning = True
+        try:
+            if self.mock:
+                await asyncio.sleep(0.15)
+                for n in self.networks:
+                    n["active"] = n["ssid"] == self.ssid
+                return self.networks
+
+            proc = await asyncio.create_subprocess_exec(
+                "nmcli", "-t", "-f", "ACTIVE,SSID,SIGNAL,SECURITY", "dev", "wifi", "list", "--rescan", "yes",
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE,
+            )
+            stdout, _ = await asyncio.wait_for(proc.communicate(), timeout=12.0)
+            if proc.returncode == 0:
+                parsed = self._parse_nmcli_wifi_list(stdout.decode("utf-8", errors="replace"))
+                if parsed:
+                    self.networks = parsed
+                    active_net = next((n for n in parsed if n["active"]), None)
+                    if active_net:
+                        self.connected = True
+                        self.ssid = active_net["ssid"]
+                        self.signal = active_net["signal"]
+                    else:
+                        self.connected = False
+                        self.ssid = ""
+                        self.signal = 0
+        except FileNotFoundError:
+            log.info("nmcli not installed; keeping fallback Wi-Fi network list")
+        except Exception as exc:
+            log.warning("Wi-Fi scan error: %s", exc)
+        finally:
+            self.scanning = False
+        return self.networks
+
+    async def connect(self, ssid: str, password: str = "") -> tuple[bool, str]:
+        target = ssid.strip()
+        if not target:
+            return False, "Select a Wi-Fi network first"
+
+        if self.mock:
+            await asyncio.sleep(0.15)
+            self.ssid = target
+            self.connected = True
+            matched = False
+            for n in self.networks:
+                n["active"] = n["ssid"] == target
+                if n["active"]:
+                    self.signal = n["signal"]
+                    matched = True
+            if not matched:
+                self.signal = 80
+                self.networks.insert(0, {"ssid": target, "signal": 80, "security": "WPA2" if password else "Open", "active": True})
+            return True, f"Connected to {target}"
+
+        cmd = ["nmcli", "dev", "wifi", "connect", target]
+        if password:
+            cmd += ["password", password]
+        try:
+            proc = await asyncio.create_subprocess_exec(
+                *cmd,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE,
+            )
+            stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=25.0)
+            if proc.returncode == 0:
+                await self.scan()
+                self.ssid = target
+                self.connected = True
+                return True, f"Connected to {target}"
+            err = (stderr or stdout).decode("utf-8", errors="replace").strip()
+            return False, f"Wi-Fi error: {err or 'Could not connect'}"
+        except FileNotFoundError:
+            return False, "nmcli not available on this host"
+        except Exception as exc:
+            return False, f"Wi-Fi error: {exc}"
+
+    def as_dict(self) -> dict[str, Any]:
+        return {
+            "connected": self.connected,
+            "ssid": self.ssid,
+            "signal": self.signal,
+            "scanning": self.scanning,
+            "networks": self.networks,
+        }
+

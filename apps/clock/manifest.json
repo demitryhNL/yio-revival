@@ -1,0 +1,9 @@
+{
+  "id": "clock",
+  "name": "Dock Clock",
+  "subtitle": "StandBy & weather",
+  "icon": "🕒",
+  "accent_hex": "#22d3ee",
+  "entry": "Main.qml",
+  "status": "installed"
+}

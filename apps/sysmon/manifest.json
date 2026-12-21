@@ -1,0 +1,9 @@
+{
+  "id": "sysmon",
+  "name": "System",
+  "subtitle": "Pi Zero & Battery",
+  "icon": "📊",
+  "accent_hex": "#94a3b8",
+  "entry": "Main.qml",
+  "status": "installed"
+}

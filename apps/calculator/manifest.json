@@ -1,0 +1,9 @@
+{
+  "id": "calculator",
+  "name": "Calculator",
+  "subtitle": "Quick math",
+  "icon": "🧮",
+  "accent_hex": "#6366f1",
+  "entry": "Main.qml",
+  "status": "installed"
+}

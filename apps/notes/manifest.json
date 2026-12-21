@@ -1,0 +1,9 @@
+{
+  "id": "notes",
+  "name": "Notes",
+  "subtitle": "Lists & web sync",
+  "icon": "📝",
+  "accent_hex": "#f59e0b",
+  "entry": "Main.qml",
+  "status": "installed"
+}
