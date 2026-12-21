@@ -278,6 +278,7 @@ def read_system_telemetry() -> dict[str, Any]:
         cpu_pct = 12
 
     mem_used_mb, mem_total_mb = 0, 512
+    swap_used_mb, swap_total_mb = 0, 1280
     try:
         info = {}
         for line in Path("/proc/meminfo").read_text().splitlines():
@@ -288,8 +289,13 @@ def read_system_telemetry() -> dict[str, Any]:
         avail_kb = info.get("MemAvailable", total_kb // 2)
         mem_total_mb = total_kb // 1024
         mem_used_mb = max(0, (total_kb - avail_kb) // 1024)
+        swap_total_kb = info.get("SwapTotal", 0)
+        swap_free_kb = info.get("SwapFree", swap_total_kb)
+        swap_total_mb = swap_total_kb // 1024
+        swap_used_mb = max(0, (swap_total_kb - swap_free_kb) // 1024)
     except OSError:
         mem_used_mb, mem_total_mb = 92, 512
+        swap_used_mb, swap_total_mb = 24, 1280
 
     temp_c = 41.0
     try:
@@ -321,6 +327,8 @@ def read_system_telemetry() -> dict[str, Any]:
         "cpuPct": cpu_pct,
         "memUsedMb": mem_used_mb,
         "memTotalMb": mem_total_mb,
+        "swapUsedMb": swap_used_mb,
+        "swapTotalMb": swap_total_mb,
         "socTempC": temp_c,
         "ipAddr": ip_addr,
         "wifiDbm": wifi_dbm,

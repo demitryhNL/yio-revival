@@ -28,10 +28,10 @@ Item {
 
             Repeater {
                 model: [
-                    { lbl: "CPU Load",    val: (info.cpuPct || 0) + "%",                                          accent: "#38bdf8" },
-                    { lbl: "SoC Temp",    val: (info.socTempC || 0) + " °C",                                      accent: "#fb923c" },
-                    { lbl: "RAM Used",    val: (info.memUsedMb || 0) + " / " + (info.memTotalMb || 512) + " MB",  accent: "#a78bfa" },
-                    { lbl: "Wi-Fi RSSI",  val: (info.wifiDbm || -55) + " dBm",                                    accent: "#34d399" }
+                    { lbl: "CPU Load",    val: (info.cpuPct || 0) + "%",                                             accent: "#38bdf8" },
+                    { lbl: "SoC Temp",    val: (info.socTempC || 0) + " °C",                                         accent: "#fb923c" },
+                    { lbl: "RAM Used",    val: (info.memUsedMb || 0) + " / " + (info.memTotalMb || 512) + " MB",     accent: "#a78bfa" },
+                    { lbl: "Swap Used",   val: (info.swapUsedMb || 0) + " / " + (info.swapTotalMb || 1280) + " MB",  accent: "#2dd4bf" }
                 ]
                 delegate: Rectangle {
                     Layout.fillWidth: true; height: 92; radius: 20
@@ -39,7 +39,7 @@ Item {
                     ColumnLayout {
                         anchors.fill: parent; anchors.margins: 14; spacing: 4
                         Text { text: modelData.lbl; color: "#8e97a8"; font.pixelSize: 13 }
-                        Text { text: modelData.val; color: modelData.accent; font.pixelSize: 22; font.weight: Font.Bold }
+                        Text { text: modelData.val; color: modelData.accent; font.pixelSize: 20; font.weight: Font.Bold }
                     }
                 }
             }

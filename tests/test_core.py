@@ -161,7 +161,7 @@ class TestLocalServices(unittest.TestCase):
         self.assertEqual(len(data["hourly"]), 6)
 
         sys_info = read_system_telemetry()
-        for key in ("cpuPct", "memUsedMb", "memTotalMb", "socTempC", "ipAddr", "wifiDbm"):
+        for key in ("cpuPct", "memUsedMb", "memTotalMb", "swapUsedMb", "swapTotalMb", "socTempC", "ipAddr", "wifiDbm"):
             self.assertIn(key, sys_info)
 
     def test_wifi_nmcli_parser_and_mock_connect(self):
