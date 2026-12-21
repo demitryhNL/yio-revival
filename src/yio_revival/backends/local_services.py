@@ -187,7 +187,7 @@ WMO_WEATHER = {
 class WeatherService:
     """Lightweight Open-Meteo weather fetcher with clean offline fallback."""
 
-    def __init__(self, latitude: float = 52.3676, longitude: float = 4.9041, city: str = "Local", mock: bool = False) -> None:
+    def __init__(self, latitude: float = 51.9650, longitude: float = 6.2889, city: str = "Doetinchem", mock: bool = False) -> None:
         self.latitude = latitude
         self.longitude = longitude
         self.city = city

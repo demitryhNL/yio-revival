@@ -1172,7 +1172,7 @@ Window {
 
                         Rectangle {
                             Layout.fillWidth: true
-                            Layout.preferredHeight: 144
+                            Layout.preferredHeight: 102
                             radius: 22
                             color: "#1c202a"
                             border.color: "#2a2f3d"
@@ -1188,10 +1188,10 @@ Window {
                                     columnSpacing: 8
                                     rowSpacing: 8
                                     Repeater {
-                                        model: bridge.state.weatherCities || ["Amsterdam", "Rotterdam", "Utrecht", "Eindhoven", "London", "New York"]
+                                        model: bridge.state.weatherCities || ["Doetinchem", "Ede", "Silvolde"]
                                         delegate: Rectangle {
                                             Layout.fillWidth: true; Layout.preferredHeight: 34; radius: 10
-                                            property bool active: (root.cfg.weatherCity || "Amsterdam") === modelData
+                                            property bool active: (root.cfg.weatherCity || "Doetinchem") === modelData
                                             color: active ? root.accentColor : "#12151c"
                                             border.color: active ? root.accentColor : "#2e3545"
                                             Text { anchors.centerIn: parent; text: modelData; color: active ? "#0b0e14" : "#cbd5e1"; font.pixelSize: 12; font.weight: Font.DemiBold }

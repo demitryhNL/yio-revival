@@ -260,7 +260,7 @@ class TestRemoteCoreIntegration(unittest.TestCase):
                 # Rich settings persistence & live behavior
                 core.update_setting("ui", "accent_hex", "#a78bfa")
                 core.update_setting("ui", "clock_24h", False)
-                core.update_setting("ui", "weather_city", "Rotterdam")
+                core.update_setting("ui", "weather_city", "Ede")
                 core.update_setting("hardware", "hold_mute_action", "all_off")
                 core.update_setting("hardware", "channel_rocker_action", "tv_volume")
                 core.update_setting("hardware", "sleep_timeout_sec", 60)
@@ -268,7 +268,8 @@ class TestRemoteCoreIntegration(unittest.TestCase):
                 s = core.snapshot()["settings"]
                 self.assertEqual(s["accentHex"], "#a78bfa")
                 self.assertFalse(s["clock24h"])
-                self.assertEqual(s["weatherCity"], "Rotterdam")
+                self.assertEqual(s["weatherCity"], "Ede")
+                self.assertEqual(core.snapshot()["weatherCities"], ["Doetinchem", "Ede", "Silvolde"])
                 self.assertEqual(s["sleepTimeoutSec"], 60)
 
                 # Hold Mute -> All Off shortcut
@@ -279,7 +280,7 @@ class TestRemoteCoreIntegration(unittest.TestCase):
                 # Reload from disk to verify persistence
                 reloaded, _ = AppConfig.load(cfg_dir)
                 self.assertEqual(reloaded.ui.accent_hex, "#a78bfa")
-                self.assertEqual(reloaded.ui.weather_city, "Rotterdam")
+                self.assertEqual(reloaded.ui.weather_city, "Ede")
                 self.assertEqual(reloaded.hardware.hold_mute_action, "all_off")
 
                 # Reset preferences preserves Hue bridge IP
