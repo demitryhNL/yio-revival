@@ -256,6 +256,36 @@ class TestRemoteCoreIntegration(unittest.TestCase):
                 # Smart Timer Hue blink helper
                 core.blink_hue()
                 time.sleep(0.1)
+
+                # Rich settings persistence & live behavior
+                core.update_setting("ui", "accent_hex", "#a78bfa")
+                core.update_setting("ui", "clock_24h", False)
+                core.update_setting("ui", "weather_city", "Rotterdam")
+                core.update_setting("hardware", "hold_mute_action", "all_off")
+                core.update_setting("hardware", "channel_rocker_action", "tv_volume")
+                core.update_setting("hardware", "sleep_timeout_sec", 60)
+
+                s = core.snapshot()["settings"]
+                self.assertEqual(s["accentHex"], "#a78bfa")
+                self.assertFalse(s["clock24h"])
+                self.assertEqual(s["weatherCity"], "Rotterdam")
+                self.assertEqual(s["sleepTimeoutSec"], 60)
+
+                # Hold Mute -> All Off shortcut
+                core._on_button_event(ButtonEvent("BOTTOM_RIGHT", is_long=True))
+                time.sleep(0.1)
+                self.assertTrue(all(not r["on"] for r in core.snapshot()["rooms"]))
+
+                # Reload from disk to verify persistence
+                reloaded, _ = AppConfig.load(cfg_dir)
+                self.assertEqual(reloaded.ui.accent_hex, "#a78bfa")
+                self.assertEqual(reloaded.ui.weather_city, "Rotterdam")
+                self.assertEqual(reloaded.hardware.hold_mute_action, "all_off")
+
+                # Reset preferences preserves Hue bridge IP
+                core.reset_settings()
+                self.assertEqual(core.snapshot()["settings"]["accentHex"], "#38bdf8")
+                self.assertEqual(core.config.hue.bridge_ip, "192.168.1.42")
             finally:
                 core.stop()
 

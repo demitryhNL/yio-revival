@@ -12,6 +12,14 @@ Window {
     title: "YIO Remote v1"
 
     property int currentTab: 0 // 0=Lights, 1=TV, 2=Apps, 3=Setup
+    Component.onCompleted: {
+        if (bridge.state && bridge.state.settings && bridge.state.settings.defaultTab !== undefined) {
+            root.currentTab = bridge.state.settings.defaultTab
+        }
+    }
+    property string settingsSection: "network" // network | display | buttons | style | system
+    property var cfg: bridge.state.settings || ({})
+    property color accentColor: (cfg && cfg.accentHex) ? cfg.accentHex : "#38bdf8"
     property var activeRoom: null
     property var activeAppSlot: null
     property string activeLocalAppQml: ""
@@ -21,18 +29,26 @@ Window {
     property bool showWifiModal: false
     property string selectedWifiSsid: ""
     property string wifiPassword: ""
-    property string clockText: Qt.formatTime(new Date(), "HH:mm")
+    property string clockText: Qt.formatTime(new Date(), (cfg && cfg.clock24h === false) ? "h:mm AP" : "HH:mm")
 
     readonly property var colorSwatches: [
         "#ff9d3b", "#ffbd59", "#ffe1a8", "#f5f7ff", "#64a8ff", "#b57cff",
         "#ff6b8b", "#ff784f", "#5ce69a", "#38d9c0", "#3b6dff", "#ff5e62"
+    ]
+    readonly property var accentPresets: [
+        { name: "Sky",     hex: "#38bdf8" },
+        { name: "Amber",   hex: "#f59e0b" },
+        { name: "Emerald", hex: "#34d399" },
+        { name: "Violet",  hex: "#a78bfa" },
+        { name: "Rose",    hex: "#fb7185" },
+        { name: "Coral",   hex: "#fb923c" }
     ]
 
     Timer {
         interval: 10000
         running: true
         repeat: true
-        onTriggered: root.clockText = Qt.formatTime(new Date(), "HH:mm")
+        onTriggered: root.clockText = Qt.formatTime(new Date(), (root.cfg && root.cfg.clock24h === false) ? "h:mm AP" : "HH:mm")
     }
 
     // Desktop keyboard shortcuts emulating the 13 physical MCP23017 buttons
@@ -607,13 +623,49 @@ Window {
                     width: parent.width
                     spacing: 14
 
+                    // Category Pill Switcher (Network | Display | Buttons | Style | System)
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: 6
+                        Repeater {
+                            model: [
+                                { id: "network", label: "Network" },
+                                { id: "display", label: "Display" },
+                                { id: "buttons", label: "Buttons" },
+                                { id: "style",   label: "Style" },
+                                { id: "system",  label: "System" }
+                            ]
+                            delegate: Rectangle {
+                                Layout.fillWidth: true
+                                Layout.preferredHeight: 38
+                                radius: 14
+                                color: root.settingsSection === modelData.id ? root.accentColor : "#1c202a"
+                                border.color: root.settingsSection === modelData.id ? root.accentColor : "#2a2f3d"
+                                Text {
+                                    anchors.centerIn: parent
+                                    text: modelData.label
+                                    color: root.settingsSection === modelData.id ? "#0b0e14" : "#cbd5e1"
+                                    font.pixelSize: 12
+                                    font.weight: Font.DemiBold
+                                }
+                                MouseArea {
+                                    anchors.fill: parent
+                                    onClicked: {
+                                        bridge.haptic("click")
+                                        root.settingsSection = modelData.id
+                                    }
+                                }
+                            }
+                        }
+                    }
+
                     // Status toast
                     Rectangle {
                         Layout.fillWidth: true
                         Layout.preferredHeight: statusText.implicitHeight + 20
                         radius: 16
                         color: "#1b2838"
-                        border.color: "#38bdf8"
+                        border.color: root.accentColor
                         visible: (bridge.state.statusMessage || "").length > 0
                         Text {
                             id: statusText
@@ -626,154 +678,600 @@ Window {
                         }
                     }
 
-                    // Wi-Fi Network Card (NetworkManager / nmcli)
-                    Rectangle {
+                    // =========================================================
+                    // SECTION 1: NETWORK & SMART HOME (Wi-Fi + Hue + Android TV)
+                    // =========================================================
+                    ColumnLayout {
                         Layout.fillWidth: true
-                        Layout.preferredHeight: 112
-                        radius: 22
-                        color: "#1c202a"
-                        border.color: "#2a2f3d"
+                        spacing: 12
+                        visible: root.settingsSection === "network"
 
-                        ColumnLayout {
-                            anchors.fill: parent
-                            anchors.margins: 14
-                            spacing: 8
-                            RowLayout {
-                                Layout.fillWidth: true
-                                ColumnLayout {
-                                    spacing: 2
-                                    Text { text: "Wi-Fi Network"; color: "#ffffff"; font.pixelSize: 16; font.weight: Font.DemiBold }
-                                    Text {
-                                        text: (bridge.state.wifi && bridge.state.wifi.connected && bridge.state.wifi.ssid)
-                                              ? (bridge.state.wifi.ssid + " • " + bridge.state.wifi.signal + "% • " + ((bridge.state.sysInfo && bridge.state.sysInfo.ipAddr) || ""))
-                                              : "Not connected"
-                                        color: (bridge.state.wifi && bridge.state.wifi.connected) ? "#34d399" : "#f59e0b"
-                                        font.pixelSize: 13
-                                        elide: Text.ElideRight
-                                        Layout.maximumWidth: 270
+                        // Wi-Fi Network Card
+                        Rectangle {
+                            Layout.fillWidth: true
+                            Layout.preferredHeight: 112
+                            radius: 22
+                            color: "#1c202a"
+                            border.color: "#2a2f3d"
+
+                            ColumnLayout {
+                                anchors.fill: parent
+                                anchors.margins: 14
+                                spacing: 8
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    ColumnLayout {
+                                        spacing: 2
+                                        Text { text: "Wi-Fi Network"; color: "#ffffff"; font.pixelSize: 16; font.weight: Font.DemiBold }
+                                        Text {
+                                            text: (bridge.state.wifi && bridge.state.wifi.connected && bridge.state.wifi.ssid)
+                                                  ? (bridge.state.wifi.ssid + " • " + bridge.state.wifi.signal + "% • " + ((bridge.state.sysInfo && bridge.state.sysInfo.ipAddr) || ""))
+                                                  : "Not connected"
+                                            color: (bridge.state.wifi && bridge.state.wifi.connected) ? "#34d399" : "#f59e0b"
+                                            font.pixelSize: 13
+                                            elide: Text.ElideRight
+                                            Layout.maximumWidth: 270
+                                        }
+                                    }
+                                    Item { Layout.fillWidth: true }
+                                    Button {
+                                        text: "Networks"
+                                        onClicked: {
+                                            root.selectedWifiSsid = ""
+                                            root.wifiPassword = ""
+                                            root.showWifiModal = true
+                                            bridge.scanWifi()
+                                        }
                                     }
                                 }
-                                Item { Layout.fillWidth: true }
-                                Button {
-                                    text: "Networks"
-                                    onClicked: {
-                                        root.selectedWifiSsid = ""
-                                        root.wifiPassword = ""
-                                        root.showWifiModal = true
-                                        bridge.scanWifi()
+                                Text {
+                                    text: "OTA SSH: ssh pi@" + ((bridge.state.sysInfo && bridge.state.sysInfo.hostname) || "yio") + ".local"
+                                    color: "#8891a2"
+                                    font.pixelSize: 12
+                                }
+                            }
+                        }
+
+                        // Hue Bridge Pairing + Primary Room Card
+                        Rectangle {
+                            Layout.fillWidth: true
+                            Layout.preferredHeight: 226
+                            radius: 22
+                            color: "#1c202a"
+                            border.color: "#2a2f3d"
+
+                            ColumnLayout {
+                                anchors.fill: parent
+                                anchors.margins: 14
+                                spacing: 10
+                                Text { text: "Philips Hue Bridge (CLIP v2)"; color: "#ffffff"; font.pixelSize: 16; font.weight: Font.DemiBold }
+                                TextField {
+                                    id: hueIpField
+                                    Layout.fillWidth: true
+                                    placeholderText: "Bridge IP (e.g. 192.168.1.42)"
+                                    text: bridge.state.hueBridgeIp || ""
+                                    color: "#ffffff"
+                                    background: Rectangle { radius: 12; color: "#12151c"; border.color: "#2e3545" }
+                                }
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    spacing: 10
+                                    Button { Layout.fillWidth: true; text: "Discover"; onClicked: bridge.discoverHue() }
+                                    Button { Layout.fillWidth: true; text: "Pair (Link Btn)"; onClicked: bridge.pairHue(hueIpField.text) }
+                                }
+                                Text { text: "PRIMARY ROOM (PHYSICAL ROCKER & MACROS)"; color: "#8891a2"; font.pixelSize: 11; font.letterSpacing: 0.8 }
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    spacing: 6
+                                    Repeater {
+                                        model: bridge.state.rooms || []
+                                        delegate: Rectangle {
+                                            Layout.fillWidth: true
+                                            Layout.preferredHeight: 32
+                                            radius: 10
+                                            property bool isPrimary: (root.cfg.primaryRoomName || "Living Room") === modelData.name
+                                            color: isPrimary ? root.accentColor : "#12151c"
+                                            border.color: isPrimary ? root.accentColor : "#2e3545"
+                                            Text {
+                                                anchors.centerIn: parent
+                                                width: parent.width - 8
+                                                horizontalAlignment: Text.AlignHCenter
+                                                elide: Text.ElideRight
+                                                text: modelData.name.split(" ")[0]
+                                                color: isPrimary ? "#0b0e14" : "#cbd5e1"
+                                                font.pixelSize: 12
+                                                font.weight: Font.DemiBold
+                                            }
+                                            MouseArea {
+                                                anchors.fill: parent
+                                                onClicked: bridge.updateSetting("hue", "primary_room_name", modelData.name)
+                                            }
+                                        }
                                     }
                                 }
                             }
-                            Text {
-                                text: "OTA SSH: ssh pi@" + ((bridge.state.sysInfo && bridge.state.sysInfo.hostname) || "yio") + ".local"
-                                color: "#8891a2"
-                                font.pixelSize: 12
+                        }
+
+                        // Android TV Pairing Card
+                        Rectangle {
+                            Layout.fillWidth: true
+                            Layout.preferredHeight: 158
+                            radius: 22
+                            color: "#1c202a"
+                            border.color: "#2a2f3d"
+
+                            ColumnLayout {
+                                anchors.fill: parent
+                                anchors.margins: 14
+                                spacing: 10
+                                Text { text: "Android TV (Remote v2)"; color: "#ffffff"; font.pixelSize: 16; font.weight: Font.DemiBold }
+                                TextField {
+                                    id: tvIpField
+                                    Layout.fillWidth: true
+                                    placeholderText: "TV IP (e.g. 192.168.1.88)"
+                                    text: bridge.state.tvHost || ""
+                                    color: "#ffffff"
+                                    background: Rectangle { radius: 12; color: "#12151c"; border.color: "#2e3545" }
+                                }
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    spacing: 10
+                                    Button { Layout.fillWidth: true; text: "Discover"; onClicked: bridge.discoverTv() }
+                                    Button {
+                                        Layout.fillWidth: true
+                                        text: "PIN Pair"
+                                        onClicked: {
+                                            bridge.startTvPairing(tvIpField.text)
+                                            root.pinEntry = ""
+                                            root.showPinModal = true
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
 
-                    // Hue Bridge Pairing Card
-                    Rectangle {
+                    // =========================================================
+                    // SECTION 2: DISPLAY, SLEEP & POWER
+                    // =========================================================
+                    ColumnLayout {
                         Layout.fillWidth: true
-                        Layout.preferredHeight: 158
-                        radius: 22
-                        color: "#1c202a"
-                        border.color: "#2a2f3d"
+                        spacing: 12
+                        visible: root.settingsSection === "display"
 
-                        ColumnLayout {
-                            anchors.fill: parent
-                            anchors.margins: 14
-                            spacing: 10
-                            Text { text: "Philips Hue Bridge (CLIP v2)"; color: "#ffffff"; font.pixelSize: 16; font.weight: Font.DemiBold }
-                            TextField {
-                                id: hueIpField
-                                Layout.fillWidth: true
-                                placeholderText: "Bridge IP (e.g. 192.168.1.42)"
-                                text: bridge.state.hueBridgeIp || ""
-                                color: "#ffffff"
-                                background: Rectangle { radius: 12; color: "#12151c"; border.color: "#2e3545" }
-                            }
-                            RowLayout {
-                                Layout.fillWidth: true
+                        Rectangle {
+                            Layout.fillWidth: true
+                            Layout.preferredHeight: 236
+                            radius: 22
+                            color: "#1c202a"
+                            border.color: "#2a2f3d"
+
+                            ColumnLayout {
+                                anchors.fill: parent
+                                anchors.margins: 14
                                 spacing: 10
-                                Button { Layout.fillWidth: true; text: "Discover"; onClicked: bridge.discoverHue() }
-                                Button { Layout.fillWidth: true; text: "Pair (Link Btn)"; onClicked: bridge.pairHue(hueIpField.text) }
+                                Text { text: "Sharp 3.5\" Display & Backlight"; color: "#ffffff"; font.pixelSize: 16; font.weight: Font.DemiBold }
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    Text { text: "Auto-Brightness (APDS-9960)"; color: "#e2e8f0"; font.pixelSize: 14 }
+                                    Item { Layout.fillWidth: true }
+                                    Switch {
+                                        checked: root.cfg.autoBrightness !== false
+                                        onToggled: bridge.updateSetting("hardware", "auto_brightness", checked)
+                                    }
+                                }
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    Text { text: "Manual Brightness (GPIO12 PWM)"; color: "#94a3b8"; font.pixelSize: 13 }
+                                    Item { Layout.fillWidth: true }
+                                    Text { text: (root.cfg.manualBrightness || 80) + "%"; color: root.accentColor; font.pixelSize: 13; font.weight: Font.Bold }
+                                }
+                                Slider {
+                                    Layout.fillWidth: true
+                                    from: 10; to: 100; stepSize: 5
+                                    value: root.cfg.manualBrightness || 80
+                                    onMoved: bridge.updateSetting("hardware", "manual_brightness", Math.round(value))
+                                }
+                                Text { text: "SCREEN SLEEP TIMEOUT"; color: "#8891a2"; font.pixelSize: 11; font.letterSpacing: 0.8 }
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    spacing: 6
+                                    Repeater {
+                                        model: [
+                                            { val: 15,  lbl: "15s" },
+                                            { val: 25,  lbl: "25s" },
+                                            { val: 60,  lbl: "60s" },
+                                            { val: 120, lbl: "2m" },
+                                            { val: 0,   lbl: "Never" }
+                                        ]
+                                        delegate: Rectangle {
+                                            Layout.fillWidth: true; Layout.preferredHeight: 34; radius: 10
+                                            property bool active: (root.cfg.sleepTimeoutSec !== undefined ? root.cfg.sleepTimeoutSec : 25) === modelData.val
+                                            color: active ? root.accentColor : "#12151c"
+                                            border.color: active ? root.accentColor : "#2e3545"
+                                            Text { anchors.centerIn: parent; text: modelData.lbl; color: active ? "#0b0e14" : "#cbd5e1"; font.pixelSize: 12; font.weight: Font.DemiBold }
+                                            MouseArea { anchors.fill: parent; onClicked: bridge.updateSetting("hardware", "sleep_timeout_sec", modelData.val) }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        Rectangle {
+                            Layout.fillWidth: true
+                            Layout.preferredHeight: 230
+                            radius: 22
+                            color: "#1c202a"
+                            border.color: "#2a2f3d"
+
+                            ColumnLayout {
+                                anchors.fill: parent
+                                anchors.margins: 14
+                                spacing: 8
+                                Text { text: "Sensors, Dock & Battery"; color: "#ffffff"; font.pixelSize: 16; font.weight: Font.DemiBold }
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    Text { text: "Proximity Hand-Wave Wake"; color: "#e2e8f0"; font.pixelSize: 14 }
+                                    Item { Layout.fillWidth: true }
+                                    Switch {
+                                        checked: root.cfg.proximityWake !== false
+                                        onToggled: bridge.updateSetting("hardware", "proximity_wake", checked)
+                                    }
+                                }
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    Text { text: "Keep Awake on YIO Dock"; color: "#e2e8f0"; font.pixelSize: 14 }
+                                    Item { Layout.fillWidth: true }
+                                    Switch {
+                                        checked: root.cfg.keepAwakeOnDock !== false
+                                        onToggled: bridge.updateSetting("hardware", "keep_awake_on_dock", checked)
+                                    }
+                                }
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    Text { text: "Auto Dock StandBy Clock"; color: "#e2e8f0"; font.pixelSize: 14 }
+                                    Item { Layout.fillWidth: true }
+                                    Switch {
+                                        checked: root.cfg.dockStandbyClock !== false
+                                        onToggled: bridge.updateSetting("hardware", "dock_standby_clock", checked)
+                                    }
+                                }
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    spacing: 6
+                                    Text { text: "Low Battery Alert:"; color: "#94a3b8"; font.pixelSize: 13 }
+                                    Item { Layout.fillWidth: true }
+                                    Repeater {
+                                        model: [10, 15, 20]
+                                        delegate: Rectangle {
+                                            width: 52; height: 30; radius: 10
+                                            property bool active: (root.cfg.lowBatteryPct || 15) === modelData
+                                            color: active ? root.accentColor : "#12151c"
+                                            border.color: active ? root.accentColor : "#2e3545"
+                                            Text { anchors.centerIn: parent; text: modelData + "%"; color: active ? "#0b0e14" : "#cbd5e1"; font.pixelSize: 12; font.weight: Font.DemiBold }
+                                            MouseArea { anchors.fill: parent; onClicked: bridge.updateSetting("hardware", "low_battery_pct", modelData) }
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
 
-                    // Android TV Pairing Card
-                    Rectangle {
+                    // =========================================================
+                    // SECTION 3: PHYSICAL BUTTONS & HAPTICS
+                    // =========================================================
+                    ColumnLayout {
                         Layout.fillWidth: true
-                        Layout.preferredHeight: 158
-                        radius: 22
-                        color: "#1c202a"
-                        border.color: "#2a2f3d"
+                        spacing: 12
+                        visible: root.settingsSection === "buttons"
 
-                        ColumnLayout {
-                            anchors.fill: parent
-                            anchors.margins: 14
-                            spacing: 10
-                            Text { text: "Android TV (Remote v2)"; color: "#ffffff"; font.pixelSize: 16; font.weight: Font.DemiBold }
-                            TextField {
-                                id: tvIpField
-                                Layout.fillWidth: true
-                                placeholderText: "TV IP (e.g. 192.168.1.88)"
-                                text: bridge.state.tvHost || ""
-                                color: "#ffffff"
-                                background: Rectangle { radius: 12; color: "#12151c"; border.color: "#2e3545" }
-                            }
-                            RowLayout {
-                                Layout.fillWidth: true
+                        Rectangle {
+                            Layout.fillWidth: true
+                            Layout.preferredHeight: 196
+                            radius: 22
+                            color: "#1c202a"
+                            border.color: "#2a2f3d"
+
+                            ColumnLayout {
+                                anchors.fill: parent
+                                anchors.margins: 14
                                 spacing: 10
-                                Button { Layout.fillWidth: true; text: "Discover"; onClicked: bridge.discoverTv() }
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    Text { text: "Haptics (DRV2605)"; color: "#ffffff"; font.pixelSize: 16; font.weight: Font.DemiBold }
+                                    Item { Layout.fillWidth: true }
+                                    Button { text: "Test Buzz"; onClicked: bridge.haptic("buzz") }
+                                }
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    Text { text: "Enable Haptic Feedback"; color: "#e2e8f0"; font.pixelSize: 14 }
+                                    Item { Layout.fillWidth: true }
+                                    Switch {
+                                        checked: root.cfg.hapticsEnabled !== false
+                                        onToggled: bridge.updateSetting("hardware", "haptics_enabled", checked)
+                                    }
+                                }
+                                Text { text: "HAPTIC STRENGTH"; color: "#8891a2"; font.pixelSize: 11; font.letterSpacing: 0.8 }
+                                RowLayout {
+                                    Layout.fillWidth: true; spacing: 8
+                                    Repeater {
+                                        model: [
+                                            { val: "soft",   lbl: "Soft" },
+                                            { val: "medium", lbl: "Medium" },
+                                            { val: "strong", lbl: "Strong" }
+                                        ]
+                                        delegate: Rectangle {
+                                            Layout.fillWidth: true; Layout.preferredHeight: 34; radius: 10
+                                            property bool active: (root.cfg.hapticStrength || "medium") === modelData.val
+                                            color: active ? root.accentColor : "#12151c"
+                                            border.color: active ? root.accentColor : "#2e3545"
+                                            Text { anchors.centerIn: parent; text: modelData.lbl; color: active ? "#0b0e14" : "#cbd5e1"; font.pixelSize: 12; font.weight: Font.DemiBold }
+                                            MouseArea { anchors.fill: parent; onClicked: bridge.updateSetting("hardware", "haptic_strength", modelData.val) }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        Rectangle {
+                            Layout.fillWidth: true
+                            Layout.preferredHeight: 244
+                            radius: 22
+                            color: "#1c202a"
+                            border.color: "#2a2f3d"
+
+                            ColumnLayout {
+                                anchors.fill: parent
+                                anchors.margins: 14
+                                spacing: 10
+                                Text { text: "Physical Button Mapping"; color: "#ffffff"; font.pixelSize: 16; font.weight: Font.DemiBold }
+
+                                Text { text: "LONG-PRESS THRESHOLD"; color: "#8891a2"; font.pixelSize: 11; font.letterSpacing: 0.8 }
+                                RowLayout {
+                                    Layout.fillWidth: true; spacing: 8
+                                    Repeater {
+                                        model: [300, 500, 800]
+                                        delegate: Rectangle {
+                                            Layout.fillWidth: true; Layout.preferredHeight: 34; radius: 10
+                                            property bool active: (root.cfg.longPressMs || 500) === modelData
+                                            color: active ? root.accentColor : "#12151c"
+                                            border.color: active ? root.accentColor : "#2e3545"
+                                            Text { anchors.centerIn: parent; text: modelData + " ms"; color: active ? "#0b0e14" : "#cbd5e1"; font.pixelSize: 12; font.weight: Font.DemiBold }
+                                            MouseArea { anchors.fill: parent; onClicked: bridge.updateSetting("hardware", "long_press_ms", modelData) }
+                                        }
+                                    }
+                                }
+
+                                Text { text: "CHANNEL ROCKER (+/-)"; color: "#8891a2"; font.pixelSize: 11; font.letterSpacing: 0.8 }
+                                RowLayout {
+                                    Layout.fillWidth: true; spacing: 6
+                                    Repeater {
+                                        model: [
+                                            { val: "hue_dim",    lbl: "Dim Hue" },
+                                            { val: "tv_channel", lbl: "TV Ch" },
+                                            { val: "tv_volume",  lbl: "TV Vol" }
+                                        ]
+                                        delegate: Rectangle {
+                                            Layout.fillWidth: true; Layout.preferredHeight: 34; radius: 10
+                                            property bool active: (root.cfg.channelRockerAction || "hue_dim") === modelData.val
+                                            color: active ? root.accentColor : "#12151c"
+                                            border.color: active ? root.accentColor : "#2e3545"
+                                            Text { anchors.centerIn: parent; text: modelData.lbl; color: active ? "#0b0e14" : "#cbd5e1"; font.pixelSize: 12; font.weight: Font.DemiBold }
+                                            MouseArea { anchors.fill: parent; onClicked: bridge.updateSetting("hardware", "channel_rocker_action", modelData.val) }
+                                        }
+                                    }
+                                }
+
+                                Text { text: "HOLD MUTE SHORTCUT"; color: "#8891a2"; font.pixelSize: 11; font.letterSpacing: 0.8 }
+                                RowLayout {
+                                    Layout.fillWidth: true; spacing: 6
+                                    Repeater {
+                                        model: [
+                                            { val: "toggle_room", lbl: "Toggle Room" },
+                                            { val: "movie_mode",  lbl: "Movie Mode" },
+                                            { val: "all_off",     lbl: "All Off" }
+                                        ]
+                                        delegate: Rectangle {
+                                            Layout.fillWidth: true; Layout.preferredHeight: 34; radius: 10
+                                            property bool active: (root.cfg.holdMuteAction || "toggle_room") === modelData.val
+                                            color: active ? root.accentColor : "#12151c"
+                                            border.color: active ? root.accentColor : "#2e3545"
+                                            Text { anchors.centerIn: parent; text: modelData.lbl; color: active ? "#0b0e14" : "#cbd5e1"; font.pixelSize: 12; font.weight: Font.DemiBold }
+                                            MouseArea { anchors.fill: parent; onClicked: bridge.updateSetting("hardware", "hold_mute_action", modelData.val) }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // =========================================================
+                    // SECTION 4: APPEARANCE, CLOCK & WEATHER LOCATION
+                    // =========================================================
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        spacing: 12
+                        visible: root.settingsSection === "style"
+
+                        Rectangle {
+                            Layout.fillWidth: true
+                            Layout.preferredHeight: 248
+                            radius: 22
+                            color: "#1c202a"
+                            border.color: "#2a2f3d"
+
+                            ColumnLayout {
+                                anchors.fill: parent
+                                anchors.margins: 14
+                                spacing: 10
+                                Text { text: "Appearance & Units"; color: "#ffffff"; font.pixelSize: 16; font.weight: Font.DemiBold }
+
+                                Text { text: "ACCENT COLOR"; color: "#8891a2"; font.pixelSize: 11; font.letterSpacing: 0.8 }
+                                RowLayout {
+                                    Layout.fillWidth: true; spacing: 8
+                                    Repeater {
+                                        model: root.accentPresets
+                                        delegate: Rectangle {
+                                            Layout.fillWidth: true; Layout.preferredHeight: 36; radius: 12
+                                            color: modelData.hex
+                                            border.width: (root.cfg.accentHex || "#38bdf8") === modelData.hex ? 3 : 0
+                                            border.color: "#ffffff"
+                                            MouseArea { anchors.fill: parent; onClicked: bridge.updateSetting("ui", "accent_hex", modelData.hex) }
+                                        }
+                                    }
+                                }
+
+                                Text { text: "DEFAULT START TAB"; color: "#8891a2"; font.pixelSize: 11; font.letterSpacing: 0.8 }
+                                RowLayout {
+                                    Layout.fillWidth: true; spacing: 8
+                                    Repeater {
+                                        model: [
+                                            { idx: 0, lbl: "💡 Lights" },
+                                            { idx: 1, lbl: "📺 TV" },
+                                            { idx: 2, lbl: "🧩 Apps" }
+                                        ]
+                                        delegate: Rectangle {
+                                            Layout.fillWidth: true; Layout.preferredHeight: 34; radius: 10
+                                            property bool active: (root.cfg.defaultTab || 0) === modelData.idx
+                                            color: active ? root.accentColor : "#12151c"
+                                            border.color: active ? root.accentColor : "#2e3545"
+                                            Text { anchors.centerIn: parent; text: modelData.lbl; color: active ? "#0b0e14" : "#cbd5e1"; font.pixelSize: 12; font.weight: Font.DemiBold }
+                                            MouseArea { anchors.fill: parent; onClicked: bridge.updateSetting("ui", "default_tab", modelData.idx) }
+                                        }
+                                    }
+                                }
+
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    Text { text: "24-Hour Clock"; color: "#e2e8f0"; font.pixelSize: 14 }
+                                    Item { Layout.fillWidth: true }
+                                    Switch {
+                                        checked: root.cfg.clock24h !== false
+                                        onToggled: bridge.updateSetting("ui", "clock_24h", checked)
+                                    }
+                                }
+
+                                RowLayout {
+                                    Layout.fillWidth: true; spacing: 8
+                                    Text { text: "Temperature Unit"; color: "#e2e8f0"; font.pixelSize: 14 }
+                                    Item { Layout.fillWidth: true }
+                                    Repeater {
+                                        model: ["C", "F"]
+                                        delegate: Rectangle {
+                                            width: 48; height: 30; radius: 10
+                                            property bool active: (root.cfg.tempUnit || "C") === modelData
+                                            color: active ? root.accentColor : "#12151c"
+                                            border.color: active ? root.accentColor : "#2e3545"
+                                            Text { anchors.centerIn: parent; text: "°" + modelData; color: active ? "#0b0e14" : "#cbd5e1"; font.pixelSize: 12; font.weight: Font.Bold }
+                                            MouseArea { anchors.fill: parent; onClicked: bridge.updateSetting("ui", "temp_unit", modelData) }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        Rectangle {
+                            Layout.fillWidth: true
+                            Layout.preferredHeight: 144
+                            radius: 22
+                            color: "#1c202a"
+                            border.color: "#2a2f3d"
+
+                            ColumnLayout {
+                                anchors.fill: parent
+                                anchors.margins: 14
+                                spacing: 10
+                                Text { text: "Weather Location (Open-Meteo)"; color: "#ffffff"; font.pixelSize: 16; font.weight: Font.DemiBold }
+                                GridLayout {
+                                    Layout.fillWidth: true
+                                    columns: 3
+                                    columnSpacing: 8
+                                    rowSpacing: 8
+                                    Repeater {
+                                        model: bridge.state.weatherCities || ["Amsterdam", "Rotterdam", "Utrecht", "Eindhoven", "London", "New York"]
+                                        delegate: Rectangle {
+                                            Layout.fillWidth: true; Layout.preferredHeight: 34; radius: 10
+                                            property bool active: (root.cfg.weatherCity || "Amsterdam") === modelData
+                                            color: active ? root.accentColor : "#12151c"
+                                            border.color: active ? root.accentColor : "#2e3545"
+                                            Text { anchors.centerIn: parent; text: modelData; color: active ? "#0b0e14" : "#cbd5e1"; font.pixelSize: 12; font.weight: Font.DemiBold }
+                                            MouseArea { anchors.fill: parent; onClicked: bridge.updateSetting("ui", "weather_city", modelData) }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // =========================================================
+                    // SECTION 5: SYSTEM, SERVICES & MAINTENANCE
+                    // =========================================================
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        spacing: 12
+                        visible: root.settingsSection === "system"
+
+                        Rectangle {
+                            Layout.fillWidth: true
+                            Layout.preferredHeight: 168
+                            radius: 22
+                            color: "#1c202a"
+                            border.color: "#2a2f3d"
+
+                            ColumnLayout {
+                                anchors.fill: parent
+                                anchors.margins: 14
+                                spacing: 8
+                                Text { text: "Local Services & Hardware"; color: "#ffffff"; font.pixelSize: 16; font.weight: Font.DemiBold }
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    Text { text: "Notes Web Editor (:8080/notes)"; color: "#e2e8f0"; font.pixelSize: 14 }
+                                    Item { Layout.fillWidth: true }
+                                    Switch {
+                                        checked: root.cfg.notesWebEditor !== false
+                                        onToggled: bridge.updateSetting("ui", "notes_web_editor", checked)
+                                    }
+                                }
+                                Text {
+                                    text: "BQ27441: " + bridge.state.batteryPct + "% • " + bridge.state.batteryVoltageMv + " mV • " + bridge.state.batteryMa + " mA • SoH " + bridge.state.batterySohPct + "%"
+                                    color: "#94a3b8"
+                                    font.pixelSize: 12
+                                }
+                                Text {
+                                    text: "Pi Zero W: " + ((bridge.state.sysInfo && bridge.state.sysInfo.ipAddr) || "127.0.0.1") + " • " + (bridge.state.isMockHw ? "Desktop Mock" : "YIO PCB")
+                                    color: "#8891a2"
+                                    font.pixelSize: 12
+                                }
+                            }
+                        }
+
+                        Rectangle {
+                            Layout.fillWidth: true
+                            Layout.preferredHeight: 176
+                            radius: 22
+                            color: "#1c202a"
+                            border.color: "#2a2f3d"
+
+                            ColumnLayout {
+                                anchors.fill: parent
+                                anchors.margins: 14
+                                spacing: 10
+                                Text { text: "Maintenance & About"; color: "#ffffff"; font.pixelSize: 16; font.weight: Font.DemiBold }
+                                RowLayout {
+                                    Layout.fillWidth: true; spacing: 8
+                                    Button { Layout.fillWidth: true; text: "Restart App"; onClicked: bridge.systemAction("restart_app") }
+                                    Button { Layout.fillWidth: true; text: "Reboot Pi"; onClicked: bridge.systemAction("reboot_pi") }
+                                }
                                 Button {
                                     Layout.fillWidth: true
-                                    text: "PIN Pair"
-                                    onClicked: {
-                                        bridge.startTvPairing(tvIpField.text)
-                                        root.pinEntry = ""
-                                        root.showPinModal = true
-                                    }
+                                    text: "Reset Preferences to Defaults"
+                                    onClicked: bridge.resetSettings()
                                 }
-                            }
-                        }
-                    }
-
-                    // Hardware Settings Card
-                    Rectangle {
-                        Layout.fillWidth: true
-                        Layout.preferredHeight: 148
-                        radius: 22
-                        color: "#1c202a"
-                        border.color: "#2a2f3d"
-
-                        ColumnLayout {
-                            anchors.fill: parent
-                            anchors.margins: 14
-                            spacing: 10
-                            RowLayout {
-                                Layout.fillWidth: true
-                                Text { text: "Auto-Brightness (APDS-9960)"; color: "#ffffff"; font.pixelSize: 15 }
-                                Item { Layout.fillWidth: true }
-                                Switch {
-                                    checked: bridge.state.autoBrightness
-                                    onToggled: bridge.setAutoBrightness(checked)
+                                Text {
+                                    text: "YIO Remote v1 Revival • Qt5/QML • OTA: ./deploy/sync_pi.sh"
+                                    color: "#6b7485"
+                                    font.pixelSize: 11
                                 }
-                            }
-                            RowLayout {
-                                Layout.fillWidth: true
-                                Text { text: "Haptic Feedback (DRV2605)"; color: "#ffffff"; font.pixelSize: 15 }
-                                Item { Layout.fillWidth: true }
-                                Switch {
-                                    checked: bridge.state.hapticsEnabled
-                                    onToggled: bridge.setHaptics(checked)
-                                }
-                            }
-                            Text {
-                                text: "Battery: " + bridge.state.batteryVoltageMv + " mV • " + bridge.state.batteryMa + " mA" + (bridge.state.isMockHw ? " (Desktop Mock)" : " (YIO PCB)")
-                                color: "#8891a2"
-                                font.pixelSize: 13
                             }
                         }
                     }

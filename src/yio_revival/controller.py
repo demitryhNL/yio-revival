@@ -13,7 +13,7 @@ from yio_revival.apps_loader import discover_local_apps
 from yio_revival.backends.hue_client import BaseHueClient, HueClipV2Client, MockHueClient
 from yio_revival.backends.local_services import NotesStore, WeatherService, WifiService, read_system_telemetry
 from yio_revival.backends.tv_client import AndroidTvRemoteV2Client, BaseTvClient, MockTvClient
-from yio_revival.config import AppConfig
+from yio_revival.config import WEATHER_CITIES, AppConfig
 from yio_revival.hw.yio_hardware import BaseHardware, ButtonEvent, create_hardware
 from yio_revival.models import ANDROID_TV_APPS, BatteryState
 
@@ -36,7 +36,7 @@ class RemoteCore:
         self.config = config
         self.config_path = config_path
         self.app_dirs = app_dirs
-        self.enable_web_notes = enable_web_notes
+        self.enable_web_notes = enable_web_notes and config.ui.notes_web_editor
 
         self.hw: BaseHardware = create_hardware(
             force_mock=mock_hw,
@@ -61,7 +61,12 @@ class RemoteCore:
         )
 
         self.notes = NotesStore(config_path.parent / "notes.json")
-        self.weather = WeatherService(mock=mock_hue and mock_tv)
+        self.weather = WeatherService(
+            latitude=config.ui.weather_lat,
+            longitude=config.ui.weather_lon,
+            city=config.ui.weather_city,
+            mock=mock_hue and mock_tv,
+        )
         self.wifi = WifiService(mock=mock_hw)
         self.sys_info: dict[str, Any] = read_system_telemetry()
         self.active_ambience: str = ""
@@ -81,7 +86,7 @@ class RemoteCore:
         # Wire callbacks
         self.hw.on_button = self._on_button_event
         self.hw.on_battery = self._on_battery_update
-        self.hw.on_proximity_wake = self.wake
+        self.hw.on_proximity_wake = self._on_proximity_wake
         self.hw.on_ambient_light = self._on_ambient_light
         self.hue.on_state_changed = self._notify_ui
         self.tv.on_state_changed = self._notify_ui
@@ -156,11 +161,16 @@ class RemoteCore:
         self.hw.sleep_display()
         self._notify_ui()
 
+    def _on_proximity_wake(self) -> None:
+        if self.config.hardware.proximity_wake:
+            self.wake()
+
     async def _idle_sleep_watchdog(self) -> None:
         while True:
             await asyncio.sleep(2.0)
             timeout = self.config.hardware.sleep_timeout_sec
-            if timeout > 0 and not self.hw.asleep and not self.battery.charging:
+            dock_hold = self.battery.charging and self.config.hardware.keep_awake_on_dock
+            if timeout > 0 and not self.hw.asleep and not dock_hold:
                 if (time.monotonic() - self.last_activity) >= timeout:
                     log.info("Idle timeout (%ss) reached; putting Sharp LCD to sleep", timeout)
                     self.hw.sleep_display()
@@ -203,17 +213,29 @@ class RemoteCore:
             self.submit(self.tv.send_key("POWER" if ev.is_long else "BACK"))
         elif ev.name == "BOTTOM_RIGHT":
             if ev.is_long:
-                room = self._primary_room()
-                if room:
-                    self.submit(self.hue.toggle_room(room.grouped_light_id))
+                action = self.config.hardware.hold_mute_action
+                if action == "movie_mode":
+                    self.run_macro("movie")
+                elif action == "all_off":
+                    self.run_macro("all_off")
+                else:
+                    room = self._primary_room()
+                    if room:
+                        self.submit(self.hue.toggle_room(room.grouped_light_id))
             else:
                 self.submit(self.tv.send_key("MUTE"))
         elif ev.name in ("CHANNEL_UP", "CHANNEL_DOWN"):
-            room = self._primary_room()
-            if room:
-                delta = 15 if ev.name == "CHANNEL_UP" else -15
-                new_bri = max(5, min(100, room.brightness + delta))
-                self.submit(self.hue.set_room_brightness(room.grouped_light_id, new_bri))
+            action = self.config.hardware.channel_rocker_action
+            if action == "tv_channel":
+                self.submit(self.tv.send_key("CHANNEL_UP" if ev.name == "CHANNEL_UP" else "CHANNEL_DOWN"))
+            elif action == "tv_volume":
+                self.submit(self.tv.send_key("VOLUME_UP" if ev.name == "CHANNEL_UP" else "VOLUME_DOWN"))
+            else:
+                room = self._primary_room()
+                if room:
+                    delta = 15 if ev.name == "CHANNEL_UP" else -15
+                    new_bri = max(5, min(100, room.brightness + delta))
+                    self.submit(self.hue.set_room_brightness(room.grouped_light_id, new_bri))
 
     # --- Actions callable from UI ---
     def run_macro(self, name: str) -> None:
@@ -234,15 +256,82 @@ class RemoteCore:
             self.submit(self.hue.set_all_rooms(False))
 
     def set_auto_brightness(self, enabled: bool) -> None:
-        self.config.hardware.auto_brightness = enabled
+        self.update_setting("hardware", "auto_brightness", bool(enabled))
+
+    def set_haptics(self, enabled: bool) -> None:
+        self.update_setting("hardware", "haptics_enabled", bool(enabled))
+
+    def update_setting(self, section: str, key: str, value: Any) -> None:
+        self.touch_activity()
+        section_obj = getattr(self.config, section, None)
+        if section_obj is None or not hasattr(section_obj, key):
+            log.warning("Unknown setting %s.%s", section, key)
+            return
+
+        setattr(section_obj, key, value)
+
+        # Apply live hardware & service side effects
+        if section == "hardware":
+            if key == "haptics_enabled":
+                self.hw.haptics_enabled = bool(value)
+            elif key == "manual_brightness":
+                bri = max(10, min(100, int(value)))
+                self.config.hardware.manual_brightness = bri
+                if not self.config.hardware.auto_brightness:
+                    self.hw.set_brightness(bri)
+            elif key == "auto_brightness" and not value:
+                self.hw.set_brightness(self.config.hardware.manual_brightness)
+            elif key == "long_press_ms" and hasattr(self.hw, "btn_sm"):
+                self.hw.btn_sm.long_press_sec = max(0.2, int(value) / 1000.0)
+        elif section == "ui":
+            if key == "weather_city" and str(value) in WEATHER_CITIES:
+                lat, lon = WEATHER_CITIES[str(value)]
+                self.config.ui.weather_lat = lat
+                self.config.ui.weather_lon = lon
+                self.weather.city = str(value)
+                self.weather.latitude = lat
+                self.weather.longitude = lon
+                self.weather.data["city"] = str(value)
+                self.submit(self.weather.refresh())
+            elif key == "notes_web_editor":
+                if value:
+                    self.submit(self.notes.start_web_editor(port=8080))
+                else:
+                    self.submit(self.notes.stop_web_editor())
+
         self.config.save(self.config_path)
         self._notify_ui()
 
-    def set_haptics(self, enabled: bool) -> None:
-        self.config.hardware.haptics_enabled = enabled
-        self.hw.haptics_enabled = enabled
+    def reset_settings(self) -> None:
+        self.touch_activity()
+        self.config.reset_preferences()
+        self.hw.haptics_enabled = self.config.hardware.haptics_enabled
+        self.hw.set_brightness(self.config.hardware.manual_brightness)
         self.config.save(self.config_path)
+        self.status_message = "Preferences reset to defaults (Hue & TV pairing kept)"
         self._notify_ui()
+
+    def system_action(self, action: str) -> None:
+        self.touch_activity()
+        self.hw.haptic("buzz")
+        if self.hw.is_mock:
+            self.status_message = f"Mock mode: would run `{action}` on Pi Zero W"
+            self._notify_ui()
+            return
+
+        async def _run_cmd(cmd: list[str], label: str) -> None:
+            self.status_message = label
+            self._notify_ui()
+            try:
+                await asyncio.create_subprocess_exec(*cmd)
+            except Exception as exc:
+                self.status_message = f"{action} failed: {exc}"
+                self._notify_ui()
+
+        if action == "restart_app":
+            self.submit(_run_cmd(["systemctl", "restart", "yio-revival.service"], "Restarting YIO Revival..."))
+        elif action == "reboot_pi":
+            self.submit(_run_cmd(["reboot"], "Rebooting Raspberry Pi Zero W..."))
 
     # --- Local App Hardware & Hue Helpers ---
     async def _blink_hue_async(self) -> None:
@@ -401,6 +490,28 @@ class RemoteCore:
             "batterySohPct": self.battery.soh_pct,
             "autoBrightness": self.config.hardware.auto_brightness,
             "hapticsEnabled": self.config.hardware.haptics_enabled,
+            "settings": {
+                "primaryRoomName": self.config.hue.primary_room_name,
+                "autoBrightness": self.config.hardware.auto_brightness,
+                "manualBrightness": self.config.hardware.manual_brightness,
+                "hapticsEnabled": self.config.hardware.haptics_enabled,
+                "hapticStrength": self.config.hardware.haptic_strength,
+                "sleepTimeoutSec": self.config.hardware.sleep_timeout_sec,
+                "longPressMs": self.config.hardware.long_press_ms,
+                "proximityWake": self.config.hardware.proximity_wake,
+                "dockStandbyClock": self.config.hardware.dock_standby_clock,
+                "keepAwakeOnDock": self.config.hardware.keep_awake_on_dock,
+                "lowBatteryPct": self.config.hardware.low_battery_pct,
+                "channelRockerAction": self.config.hardware.channel_rocker_action,
+                "holdMuteAction": self.config.hardware.hold_mute_action,
+                "accentHex": self.config.ui.accent_hex,
+                "defaultTab": self.config.ui.default_tab,
+                "clock24h": self.config.ui.clock_24h,
+                "tempUnit": self.config.ui.temp_unit,
+                "weatherCity": self.config.ui.weather_city,
+                "notesWebEditor": self.config.ui.notes_web_editor,
+            },
+            "weatherCities": list(WEATHER_CITIES.keys()),
             "isMockHw": self.hw.is_mock,
             "statusMessage": self.status_message,
             "notes": self.notes.as_list(),
@@ -629,6 +740,20 @@ def build_qt_bridge(core: RemoteCore):
             self._core.touch_activity()
             self._core.hw.haptic("bump")
             self._core.connect_wifi(ssid, password)
+
+        @pyqtSlot(str, str, "QVariant")
+        def updateSetting(self, section: str, key: str, value) -> None:
+            self._core.hw.haptic("click")
+            self._core.update_setting(section, key, value)
+
+        @pyqtSlot()
+        def resetSettings(self) -> None:
+            self._core.hw.haptic("bump")
+            self._core.reset_settings()
+
+        @pyqtSlot(str)
+        def systemAction(self, action: str) -> None:
+            self._core.system_action(action)
 
         @pyqtSlot(str, bool)
         def simulateButton(self, name: str, is_long: bool) -> None:
