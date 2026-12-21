@@ -1,9 +1,0 @@
-{
-  "id": "dice",
-  "name": "Dice & Pick",
-  "subtitle": "Dice, coin, movie",
-  "icon": "casino",
-  "accent_hex": "#c084fc",
-  "entry": "Main.qml",
-  "status": "installed"
-}

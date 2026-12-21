@@ -1,9 +1,0 @@
-{
-  "id": "pomodoro",
-  "name": "Pomodoro",
-  "subtitle": "25/5 + Hue focus",
-  "icon": "self_improvement",
-  "accent_hex": "#f43f5e",
-  "entry": "Main.qml",
-  "status": "installed"
-}

@@ -14,27 +14,23 @@ Window {
     property int currentTab: 0 // 0=Lights, 1=TV, 2=Apps, 3=Setup
     // Single cached snapshot from Python (avoids 78x PyQt5 dict->QVariantMap copies per signal)
     property var ui: bridge.state || ({})
+    property var cachedLights: []
     property var cachedRooms: []
     property var cachedTvApps: []
-    property var cachedLocalApps: []
-    property var cachedVisibleApps: []
     property var cachedCities: ["Doetinchem", "Ede", "Silvolde"]
+    property string _sigLights: ""
     property string _sigRooms: ""
     property string _sigTvApps: ""
-    property string _sigLocalApps: ""
-    property string _sigVisibleApps: ""
     property string _sigCities: ""
 
     function syncCachedLists() {
         var st = root.ui || ({})
+        var l = st.lights || [], ls = JSON.stringify(l)
+        if (ls !== _sigLights) { _sigLights = ls; cachedLights = l }
         var r = st.rooms || [], rs = JSON.stringify(r)
         if (rs !== _sigRooms) { _sigRooms = rs; cachedRooms = r }
         var t = st.tvApps || [], ts = JSON.stringify(t)
         if (ts !== _sigTvApps) { _sigTvApps = ts; cachedTvApps = t }
-        var la = st.localApps || [], las = JSON.stringify(la)
-        if (las !== _sigLocalApps) { _sigLocalApps = las; cachedLocalApps = la }
-        var va = st.visibleLocalApps || [], vas = JSON.stringify(va)
-        if (vas !== _sigVisibleApps) { _sigVisibleApps = vas; cachedVisibleApps = va }
         var wc = st.weatherCities || ["Doetinchem", "Ede", "Silvolde"], wcs = JSON.stringify(wc)
         if (wcs !== _sigCities) { _sigCities = wcs; cachedCities = wc }
     }
@@ -54,7 +50,7 @@ Window {
         }
     }
     property string settingsSection: "network" // network | display | buttons | style | system
-    property bool editAppsMode: false
+    property string lightsView: "lights" // lights | rooms
     property var cfg: root.ui.settings || ({})
     property color accentColor: (cfg && cfg.accentHex) ? cfg.accentHex : "#38bdf8"
     function hexAlpha(hex, a) {
@@ -65,9 +61,7 @@ Window {
         return "#" + aa + h
     }
     property var activeRoom: null
-    property var activeAppSlot: null
-    property string activeLocalAppQml: ""
-    property string activeLocalAppTitle: ""
+    property var activeLight: null
     property bool showPinModal: false
     property string pinEntry: ""
     property bool showWifiModal: false
@@ -327,7 +321,7 @@ Window {
                                     color: (root.ui.media && root.ui.media.accentHex) ? root.ui.media.accentHex : "#ef4444"
                                     MaterialIcon {
                                         anchors.centerIn: parent
-                                        name: (root.ui.media && root.ui.media.kind === "heos") ? "music" : "tv"
+                                        name: "tv"
                                         size: 24; color: "#ffffff"
                                     }
                                 }
@@ -449,12 +443,173 @@ Window {
                         }
                     }
 
-                    // 2-Column Google-Home Pill Grid
+                    // All Individual Lights | Rooms switcher
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: 8
+                        Repeater {
+                            model: [
+                                { id: "lights", label: "All Lights (" + root.cachedLights.length + ")", ico: "lightbulb" },
+                                { id: "rooms",  label: "Rooms (" + root.cachedRooms.length + ")",   ico: "weekend" }
+                            ]
+                            delegate: Rectangle {
+                                Layout.fillWidth: true
+                                Layout.preferredHeight: 40
+                                radius: 14
+                                color: root.lightsView === modelData.id ? root.accentColor : "#1c202a"
+                                border.color: root.lightsView === modelData.id ? root.accentColor : "#2a2f3d"
+                                Row {
+                                    anchors.centerIn: parent; spacing: 6
+                                    MaterialIcon {
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        name: modelData.ico; size: 18
+                                        color: root.lightsView === modelData.id ? "#0b0e14" : "#cbd5e1"
+                                    }
+                                    Text {
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        text: modelData.label
+                                        color: root.lightsView === modelData.id ? "#0b0e14" : "#cbd5e1"
+                                        font.pixelSize: 13; font.weight: Font.DemiBold
+                                    }
+                                }
+                                MouseArea {
+                                    anchors.fill: parent
+                                    onClicked: { bridge.haptic("click"); root.lightsView = modelData.id }
+                                }
+                            }
+                        }
+                    }
+
+                    // INDIVIDUAL HUE LIGHTS GRID (drag-to-dim, tap to toggle, ⋯ for color)
                     GridLayout {
                         Layout.fillWidth: true
                         columns: 2
                         columnSpacing: 12
                         rowSpacing: 12
+                        visible: root.lightsView === "lights"
+
+                        Repeater {
+                            model: root.cachedLights
+
+                            delegate: Rectangle {
+                                id: lightPill
+                                Layout.fillWidth: true
+                                Layout.preferredHeight: 118
+                                radius: 22
+                                clip: true
+                                color: modelData.on ? "#242730" : "#181a21"
+                                border.width: 1
+                                border.color: modelData.on ? root.hexAlpha(modelData.colorHex, 0.55) : "#262a34"
+
+                                property int localBri: modelData.brightness
+                                property bool dragging: false
+
+                                Connections {
+                                    target: bridge
+                                    function onStateChanged() {
+                                        if (!lightPill.dragging) lightPill.localBri = modelData.brightness
+                                    }
+                                }
+
+                                Rectangle {
+                                    anchors.left: parent.left
+                                    anchors.top: parent.top
+                                    anchors.bottom: parent.bottom
+                                    width: modelData.on ? parent.width * (lightPill.localBri / 100.0) : 0
+                                    radius: 22
+                                    color: root.hexAlpha(modelData.colorHex, 0.34)
+                                }
+
+                                MouseArea {
+                                    anchors.fill: parent
+                                    property real startX: 0
+                                    onPressed: {
+                                        startX = mouse.x
+                                        lightPill.dragging = false
+                                    }
+                                    onPositionChanged: {
+                                        if (Math.abs(mouse.x - startX) > 12) {
+                                            lightPill.dragging = true
+                                        }
+                                        if (lightPill.dragging) {
+                                            var pct = Math.max(1, Math.min(100, Math.round((mouse.x / lightPill.width) * 100)))
+                                            lightPill.localBri = pct
+                                        }
+                                    }
+                                    onReleased: {
+                                        if (lightPill.dragging) {
+                                            bridge.setLightBrightness(modelData.id, lightPill.localBri)
+                                            lightPill.dragging = false
+                                        } else {
+                                            bridge.toggleLight(modelData.id)
+                                        }
+                                    }
+                                }
+
+                                ColumnLayout {
+                                    anchors.fill: parent
+                                    anchors.margins: 12
+                                    spacing: 2
+
+                                    RowLayout {
+                                        Layout.fillWidth: true
+                                        MaterialIcon {
+                                            name: "lightbulb"
+                                            size: 24
+                                            color: modelData.on ? modelData.colorHex : "#64748b"
+                                        }
+                                        Item { Layout.fillWidth: true }
+                                        Rectangle {
+                                            width: 32; height: 26; radius: 10
+                                            color: "#22ffffff"
+                                            visible: modelData.supportsColor !== false
+                                            Text {
+                                                anchors.centerIn: parent
+                                                text: "⋯"
+                                                color: "#ffffff"
+                                                font.pixelSize: 16
+                                                font.weight: Font.Bold
+                                            }
+                                            MouseArea {
+                                                anchors.fill: parent
+                                                onClicked: {
+                                                    bridge.haptic("click")
+                                                    root.activeRoom = null
+                                                    root.activeLight = modelData
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    Item { Layout.fillHeight: true }
+
+                                    Text {
+                                        text: modelData.name
+                                        color: "#ffffff"
+                                        font.pixelSize: 15
+                                        font.weight: Font.DemiBold
+                                        elide: Text.ElideRight
+                                        Layout.fillWidth: true
+                                    }
+                                    Text {
+                                        text: (modelData.roomName ? (modelData.roomName + " • ") : "") + (modelData.on ? (lightPill.localBri + "%") : "Off")
+                                        color: modelData.on ? "#e2e8f0" : "#6b7280"
+                                        font.pixelSize: 12
+                                        elide: Text.ElideRight
+                                        Layout.fillWidth: true
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // 2-Column Google-Home Rooms Grid
+                    GridLayout {
+                        Layout.fillWidth: true
+                        columns: 2
+                        columnSpacing: 12
+                        rowSpacing: 12
+                        visible: root.lightsView === "rooms"
 
                         Repeater {
                             model: root.cachedRooms
@@ -745,189 +900,12 @@ Window {
             }
 
             // -----------------------------------------------------------------
-            // TAB 3: LOCAL APPS (Reorder & Hide/Show Support)
+            // TAB 3: SETUP & PAIRING (Wi-Fi + Hue + Android TV + Settings)
             // -----------------------------------------------------------------
             Flickable {
                 anchors.fill: parent
                 anchors.margins: 16
                 visible: root.currentTab === 3
-                contentWidth: width
-                contentHeight: appsCol.implicitHeight + 16
-                boundsBehavior: Flickable.StopAtBounds
-
-                ColumnLayout {
-                    id: appsCol
-                    width: parent.width
-                    spacing: 12
-
-                    RowLayout {
-                        Layout.fillWidth: true
-                        spacing: 8
-                        Text {
-                            text: root.editAppsMode ? "ORGANIZE APPS" : "LOCAL APPS"
-                            color: "#8e97a8"
-                            font.pixelSize: 13
-                            font.letterSpacing: 1.2
-                            font.weight: Font.DemiBold
-                        }
-                        Item { Layout.fillWidth: true }
-                        Rectangle {
-                            visible: root.editAppsMode
-                            width: 64; height: 28; radius: 10
-                            color: "#2a1b20"; border.color: "#fb7185"
-                            Text { anchors.centerIn: parent; text: "Reset"; color: "#fda4af"; font.pixelSize: 12; font.weight: Font.DemiBold }
-                            MouseArea { anchors.fill: parent; onClicked: bridge.resetAppLayout() }
-                        }
-                        Rectangle {
-                            width: 72; height: 28; radius: 10
-                            color: root.editAppsMode ? root.accentColor : "#1c202a"
-                            border.color: root.editAppsMode ? root.accentColor : "#2e3545"
-                            Text {
-                                anchors.centerIn: parent
-                                text: root.editAppsMode ? "Done" : "Edit"
-                                color: root.editAppsMode ? "#0b0e14" : "#cbd5e1"
-                                font.pixelSize: 12
-                                font.weight: Font.DemiBold
-                            }
-                            MouseArea {
-                                anchors.fill: parent
-                                onClicked: {
-                                    bridge.haptic("click")
-                                    root.editAppsMode = !root.editAppsMode
-                                }
-                            }
-                        }
-                    }
-
-                    GridLayout {
-                        Layout.fillWidth: true
-                        columns: 2
-                        columnSpacing: 12
-                        rowSpacing: 12
-
-                        Repeater {
-                            model: root.editAppsMode ? root.cachedLocalApps : root.cachedVisibleApps
-                            delegate: Rectangle {
-                                Layout.fillWidth: true
-                                Layout.preferredHeight: root.editAppsMode ? 156 : 132
-                                radius: 24
-                                opacity: (root.editAppsMode && modelData.hidden) ? 0.48 : 1.0
-                                color: appMa.pressed ? "#272d3d" : "#1c202a"
-                                border.color: (root.editAppsMode && modelData.hidden)
-                                              ? "#475569"
-                                              : root.hexAlpha(modelData.accentHex, 0.45)
-
-                                ColumnLayout {
-                                    anchors.fill: parent
-                                    anchors.margins: 14
-                                    spacing: 6
-                                    RowLayout {
-                                        Layout.fillWidth: true
-                                        MaterialIcon { name: modelData.icon; size: 30; color: modelData.hidden ? "#64748b" : root.accentColor }
-                                        Item { Layout.fillWidth: true }
-                                        Rectangle {
-                                            radius: 10
-                                            color: modelData.hidden ? "#332229" : (modelData.status === "installed" ? "#1e3a2f" : "#282c38")
-                                            implicitWidth: statusLbl.implicitWidth + 14
-                                            implicitHeight: 22
-                                            Text {
-                                                id: statusLbl
-                                                anchors.centerIn: parent
-                                                text: modelData.hidden ? "Hidden" : (modelData.status === "installed" ? "Ready" : "Slot")
-                                                color: modelData.hidden ? "#fda4af" : (modelData.status === "installed" ? "#34d399" : "#9aa3b2")
-                                                font.pixelSize: 11
-                                            }
-                                        }
-                                    }
-                                    Item { Layout.fillHeight: true }
-                                    Text { text: modelData.name; color: "#ffffff"; font.pixelSize: 16; font.weight: Font.DemiBold; elide: Text.ElideRight; Layout.fillWidth: true }
-                                    Text { text: modelData.subtitle; color: "#8891a2"; font.pixelSize: 12; elide: Text.ElideRight; Layout.fillWidth: true }
-
-                                    // Reorder & Hide/Show controls (Edit Mode only)
-                                    RowLayout {
-                                        Layout.fillWidth: true
-                                        spacing: 6
-                                        visible: root.editAppsMode
-                                        Rectangle {
-                                            Layout.fillWidth: true; height: 28; radius: 9; color: "#262d3d"
-                                            Text { anchors.centerIn: parent; text: "◀"; color: "#ffffff"; font.pixelSize: 12 }
-                                            MouseArea { anchors.fill: parent; onClicked: bridge.moveApp(modelData.id, -1) }
-                                        }
-                                        Rectangle {
-                                            Layout.fillWidth: true; height: 28; radius: 9; color: modelData.hidden ? "#1e3a2f" : "#312329"
-                                            Text { anchors.centerIn: parent; text: modelData.hidden ? "Show" : "Hide"; color: modelData.hidden ? "#34d399" : "#fda4af"; font.pixelSize: 11; font.weight: Font.DemiBold }
-                                            MouseArea { anchors.fill: parent; onClicked: bridge.toggleAppHidden(modelData.id) }
-                                        }
-                                        Rectangle {
-                                            Layout.fillWidth: true; height: 28; radius: 9; color: "#262d3d"
-                                            Text { anchors.centerIn: parent; text: "▶"; color: "#ffffff"; font.pixelSize: 12 }
-                                            MouseArea { anchors.fill: parent; onClicked: bridge.moveApp(modelData.id, 1) }
-                                        }
-                                    }
-                                }
-                                MouseArea {
-                                    id: appMa
-                                    anchors.fill: parent
-                                    enabled: !root.editAppsMode
-                                    onClicked: {
-                                        if (modelData.status === "installed" && modelData.entryQml) {
-                                            root.activeLocalAppTitle = modelData.name
-                                            root.activeLocalAppQml = "file://" + modelData.entryQml
-                                        } else {
-                                            root.activeAppSlot = modelData
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    // Placeholder info card when tapping a reserved slot
-                    Rectangle {
-                        Layout.fillWidth: true
-                        Layout.preferredHeight: 112
-                        radius: 20
-                        color: "#181c26"
-                        border.color: "#333a4c"
-                        visible: root.activeAppSlot !== null
-
-                        ColumnLayout {
-                            anchors.fill: parent
-                            anchors.margins: 16
-                            spacing: 6
-                            RowLayout {
-                                Layout.fillWidth: true
-                                MaterialIcon { name: root.activeAppSlot ? root.activeAppSlot.icon : "apps"; size: 24; color: root.accentColor }
-                                Text {
-                                    text: root.activeAppSlot ? root.activeAppSlot.name : ""
-                                    color: "#ffffff"; font.pixelSize: 16; font.weight: Font.DemiBold
-                                }
-                                Item { Layout.fillWidth: true }
-                                MaterialIcon {
-                                    name: "close"; size: 24; color: "#9aa3b2"
-                                    MouseArea { anchors.fill: parent; anchors.margins: -10; onClicked: root.activeAppSlot = null }
-                                }
-                            }
-                            Text {
-                                text: "Reserved local mini-app slot — drop Main.qml here to activate."
-                                color: "#a6b0c3"; font.pixelSize: 13; wrapMode: Text.WordWrap; Layout.fillWidth: true
-                            }
-                            Text {
-                                text: root.activeAppSlot ? root.activeAppSlot.path : ""
-                                color: "#6b7485"; font.pixelSize: 12; elide: Text.ElideMiddle; Layout.fillWidth: true
-                            }
-                        }
-                    }
-                }
-            }
-
-            // -----------------------------------------------------------------
-            // TAB 4: SETUP & PAIRING (Wi-Fi + Hue + Android TV + HEOS + Settings)
-            // -----------------------------------------------------------------
-            Flickable {
-                anchors.fill: parent
-                anchors.margins: 16
-                visible: root.currentTab === 4
                 contentWidth: width
                 contentHeight: setupCol.implicitHeight + 24
                 boundsBehavior: Flickable.StopAtBounds
@@ -1153,35 +1131,6 @@ Window {
                             }
                         }
 
-                        // HEOS Speaker Card (Denon / Marantz LAN :1255)
-                        Rectangle {
-                            Layout.fillWidth: true
-                            Layout.preferredHeight: 158
-                            radius: 22
-                            color: "#1c202a"
-                            border.color: "#2a2f3d"
-
-                            ColumnLayout {
-                                anchors.fill: parent
-                                anchors.margins: 14
-                                spacing: 10
-                                Text { text: "HEOS Speaker (YT Music Cast)"; color: "#ffffff"; font.pixelSize: 16; font.weight: Font.DemiBold }
-                                TextField {
-                                    id: heosIpField
-                                    Layout.fillWidth: true
-                                    placeholderText: "HEOS IP (e.g. 192.168.1.95)"
-                                    text: (root.ui.heos && root.ui.heos.host) || ""
-                                    color: "#ffffff"
-                                    background: Rectangle { radius: 12; color: "#12151c"; border.color: "#2e3545" }
-                                }
-                                RowLayout {
-                                    Layout.fillWidth: true
-                                    spacing: 10
-                                    Button { Layout.fillWidth: true; text: "Discover"; onClicked: bridge.discoverHeos() }
-                                    Button { Layout.fillWidth: true; text: "Connect"; onClicked: bridge.connectHeos(heosIpField.text) }
-                                }
-                            }
-                        }
                     }
 
                     // =========================================================
@@ -1482,7 +1431,7 @@ Window {
                                             { idx: 0, lbl: "Home",   ico: "home" },
                                             { idx: 1, lbl: "Lights", ico: "lightbulb" },
                                             { idx: 2, lbl: "TV",     ico: "tv" },
-                                            { idx: 3, lbl: "Apps",   ico: "apps" }
+                                            { idx: 3, lbl: "Setup",  ico: "settings" }
                                         ]
                                         delegate: Rectangle {
                                             Layout.fillWidth: true; Layout.preferredHeight: 34; radius: 10
@@ -1652,7 +1601,7 @@ Window {
             Rectangle {
                 anchors.fill: parent
                 color: "#111318"
-                visible: root.activeRoom !== null
+                visible: root.activeRoom !== null || root.activeLight !== null
                 z: 20
 
                 ColumnLayout {
@@ -1665,19 +1614,19 @@ Window {
                         MaterialIcon { name: root.activeRoom ? root.activeRoom.icon : "lightbulb"; size: 28; color: "#fde68a" }
                         Text {
                             Layout.leftMargin: 8
-                            text: root.activeRoom ? root.activeRoom.name : ""
+                            text: root.activeRoom ? root.activeRoom.name : (root.activeLight ? root.activeLight.name : "")
                             color: "#ffffff"; font.pixelSize: 20; font.weight: Font.Bold
                         }
                         Item { Layout.fillWidth: true }
-                        Button { text: "Done"; onClicked: root.activeRoom = null }
+                        Button { text: "Done"; onClicked: { root.activeRoom = null; root.activeLight = null } }
                     }
 
                     Text { text: "BRIGHTNESS"; color: "#8e97a8"; font.pixelSize: 12; font.letterSpacing: 1 }
                     Slider {
                         Layout.fillWidth: true
                         from: 1; to: 100
-                        value: root.activeRoom ? root.activeRoom.brightness : 50
-                        onMoved: if (root.activeRoom) bridge.setRoomBrightness(root.activeRoom.groupedLightId, Math.round(value))
+                        value: root.activeRoom ? root.activeRoom.brightness : (root.activeLight ? root.activeLight.brightness : 50)
+                        onMoved: if (root.activeRoom) bridge.setRoomBrightness(root.activeRoom.groupedLightId, Math.round(value)); else if (root.activeLight) bridge.setLightBrightness(root.activeLight.id, Math.round(value))
                     }
 
                     Text { text: "COLOR & WARMTH"; color: "#8e97a8"; font.pixelSize: 12; font.letterSpacing: 1 }
@@ -1696,7 +1645,7 @@ Window {
                                 border.color: "#44ffffff"
                                 MouseArea {
                                     anchors.fill: parent
-                                    onClicked: if (root.activeRoom) bridge.setRoomColor(root.activeRoom.groupedLightId, modelData)
+                                    onClicked: if (root.activeRoom) bridge.setRoomColor(root.activeRoom.groupedLightId, modelData); else if (root.activeLight) bridge.setLightColor(root.activeLight.id, modelData)
                                 }
                             }
                         }
@@ -1815,35 +1764,6 @@ Window {
                                 }
                             }
                         }
-                    }
-                }
-            }
-
-            // =================================================================
-            // OVERLAY 3: DYNAMIC LOCAL MINI-APP HOST (Loader)
-            // =================================================================
-            Rectangle {
-                anchors.fill: parent
-                color: "#111318"
-                visible: root.activeLocalAppQml !== ""
-                z: 30
-
-                ColumnLayout {
-                    anchors.fill: parent
-                    spacing: 0
-                    Rectangle {
-                        Layout.fillWidth: true; Layout.preferredHeight: 48; color: "#171a22"
-                        RowLayout {
-                            anchors.fill: parent; anchors.margins: 12
-                            Text { text: root.activeLocalAppTitle; color: "#fff"; font.pixelSize: 16; font.weight: Font.Bold }
-                            Item { Layout.fillWidth: true }
-                            Button { text: "Close"; onClicked: root.activeLocalAppQml = "" }
-                        }
-                    }
-                    Loader {
-                        Layout.fillWidth: true
-                        Layout.fillHeight: true
-                        source: root.activeLocalAppQml
                     }
                 }
             }
@@ -1980,7 +1900,7 @@ Window {
         }
 
         // =====================================================================
-        // BOTTOM 5-TAB NAVIGATION BAR (Home | Lights | TV | Apps | Setup)
+        // BOTTOM 4-TAB NAVIGATION BAR (Home | Lights | TV | Setup)
         // =====================================================================
         Rectangle {
             Layout.fillWidth: true
@@ -1999,8 +1919,7 @@ Window {
                         { idx: 0, icon: "home",      label: "Home" },
                         { idx: 1, icon: "lightbulb", label: "Lights" },
                         { idx: 2, icon: "tv",        label: "TV" },
-                        { idx: 3, icon: "apps",      label: "Apps" },
-                        { idx: 4, icon: "settings",  label: "Setup" }
+                        { idx: 3, icon: "settings",  label: "Setup" }
                     ]
                     delegate: Rectangle {
                         Layout.fillWidth: true
@@ -2035,10 +1954,9 @@ Window {
                             anchors.fill: parent
                             onClicked: {
                                 root.activeRoom = null
+                                root.activeLight = null
                                 root.showPinModal = false
                                 root.showWifiModal = false
-                                root.activeLocalAppQml = ""
-                                root.editAppsMode = false
                                 touchKeyboard.userHidden = true
                                 root.currentTab = modelData.idx
                             }

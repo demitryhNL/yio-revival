@@ -67,16 +67,15 @@ sudo apt-get install -y \
   python3-setuptools \
   python3-venv
 
-echo "[3/6] Copying yio-revival into $APP_DIR and initializing $APPS_DIR..."
+echo "[3/6] Copying yio-revival into $APP_DIR..."
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-sudo mkdir -p "$APP_DIR" "$APPS_DIR"
+sudo mkdir -p "$APP_DIR"
 sudo cp -r "$SCRIPT_DIR/src" "$SCRIPT_DIR/pyproject.toml" "$APP_DIR/"
-sudo cp -rn "$SCRIPT_DIR/apps/"* "$APPS_DIR/" 2>/dev/null || true
 
-echo "[4/6] Creating virtualenv inheriting system PyQt5 + installing androidtvremote2 & yt-dlp..."
+echo "[4/6] Creating virtualenv inheriting system PyQt5 + installing androidtvremote2..."
 sudo python3 -m venv --system-site-packages "$APP_DIR/.venv"
 sudo "$APP_DIR/.venv/bin/pip" install --no-cache-dir --upgrade pip setuptools wheel
-sudo "$APP_DIR/.venv/bin/pip" install --no-cache-dir --extra-index-url https://www.piwheels.org/simple androidtvremote2 yt-dlp ytmusicapi
+sudo "$APP_DIR/.venv/bin/pip" install --no-cache-dir --extra-index-url https://www.piwheels.org/simple androidtvremote2
 sudo "$APP_DIR/.venv/bin/pip" install --no-deps --no-build-isolation -e "$APP_DIR"
 
 echo "[5/6] Enabling persistent i2c-dev module..."

@@ -33,13 +33,6 @@ def main(argv: list[str] | None = None) -> int:
 
     cfg, cfg_path = AppConfig.load(args.config_dir)
 
-    repo_root = Path(__file__).resolve().parents[2]
-    app_dirs = [
-        repo_root / "apps",
-        cfg_path.parent / "apps",
-        Path("/opt/yio/apps"),
-    ]
-
     # On Pi Zero W headless console (no DISPLAY/WAYLAND_DISPLAY), default to linuxfb + Goodix touch
     if not os.environ.get("DISPLAY") and not os.environ.get("WAYLAND_DISPLAY"):
         touch_spec = f"{cfg.hardware.touch_device}:{cfg.hardware.touch_params}"
@@ -60,7 +53,6 @@ def main(argv: list[str] | None = None) -> int:
     core = RemoteCore(
         config=cfg,
         config_path=cfg_path,
-        app_dirs=app_dirs,
         mock_hw=args.mock or args.mock_hw,
         mock_hue=args.mock or args.mock_hue,
         mock_tv=args.mock or args.mock_tv,

@@ -9,6 +9,7 @@ import ssl
 from typing import Any, Callable
 
 from yio_revival.models import (
+    HueLight,
     HueRoom,
     HueScene,
     cie_xy_to_hex,
@@ -25,6 +26,7 @@ class BaseHueClient:
 
     def __init__(self) -> None:
         self.rooms: list[HueRoom] = []
+        self.lights: list[HueLight] = []
         self.connected: bool = False
         self.bridge_ip: str = ""
         self.on_state_changed: Callable[[], None] | None = None
@@ -60,6 +62,15 @@ class BaseHueClient:
     async def set_all_rooms(self, on: bool, brightness: int | None = None, hex_color: str | None = None) -> None:
         pass
 
+    async def toggle_light(self, light_id: str) -> None:
+        pass
+
+    async def set_light_brightness(self, light_id: str, brightness: int) -> None:
+        pass
+
+    async def set_light_color(self, light_id: str, hex_color: str) -> None:
+        pass
+
 
 class MockHueClient(BaseHueClient):
     """Offline mock Hue Bridge for testing on Linux desktop away from home."""
@@ -67,6 +78,13 @@ class MockHueClient(BaseHueClient):
     def __init__(self) -> None:
         super().__init__()
         self.bridge_ip = "192.168.1.42 (Mock)"
+        self.lights = [
+            HueLight("lt-sofa",    "Sofa Floor Lamp", "Living Room",  True,  78, "#ffbd59", True, "lightbulb"),
+            HueLight("lt-ceiling", "Living Ceiling",  "Living Room",  True,  70, "#ffe1a8", True, "lightbulb"),
+            HueLight("lt-tvstrip", "TV Play Strip",   "TV Backlight", True,  55, "#64a8ff", True, "tv"),
+            HueLight("lt-dining",  "Dining Pendant",  "Dining Table", False, 60, "#ffd28a", True, "dining"),
+            HueLight("lt-kitchen", "Kitchen Counter", "Kitchen",      True,  90, "#fff1d6", True, "kitchen"),
+        ]
         self.rooms = [
             HueRoom(
                 id="room-living",
@@ -182,7 +200,33 @@ class MockHueClient(BaseHueClient):
                 r.brightness = max(1, min(100, int(brightness)))
             if hex_color is not None:
                 r.color_hex = hex_color
+        for lt in self.lights:
+            lt.on = on
+            if brightness is not None:
+                lt.brightness = max(1, min(100, int(brightness)))
+            if hex_color is not None:
+                lt.color_hex = hex_color
         self._notify()
+
+    async def toggle_light(self, light_id: str) -> None:
+        lt = next((x for x in self.lights if x.id == light_id), None)
+        if lt:
+            lt.on = not lt.on
+            self._notify()
+
+    async def set_light_brightness(self, light_id: str, brightness: int) -> None:
+        lt = next((x for x in self.lights if x.id == light_id), None)
+        if lt:
+            lt.on = True
+            lt.brightness = max(1, min(100, int(brightness)))
+            self._notify()
+
+    async def set_light_color(self, light_id: str, hex_color: str) -> None:
+        lt = next((x for x in self.lights if x.id == light_id), None)
+        if lt:
+            lt.on = True
+            lt.color_hex = hex_color
+            self._notify()
 
 
 class HueClipV2Client(BaseHueClient):
@@ -318,6 +362,7 @@ class HueClipV2Client(BaseHueClient):
             )
 
         parsed_rooms: list[HueRoom] = []
+        light_room_name: dict[str, str] = {}
         self._light_to_room.clear()
         for rm in rooms_raw:
             rid = rm["id"]
@@ -341,6 +386,7 @@ class HueClipV2Client(BaseHueClient):
                 for lt in lights_by_owner.get(child.get("rid", ""), []):
                     room_light_ids.append(lt["id"])
                     self._light_to_room[lt["id"]] = gl_id
+                    light_room_name[lt["id"]] = name
                     if lt.get("on", {}).get("on"):
                         color_hex = self._extract_light_hex(lt, color_hex)
 
@@ -358,7 +404,31 @@ class HueClipV2Client(BaseHueClient):
                 )
             )
 
+        parsed_lights: list[HueLight] = []
+        for lt in lights_raw:
+            lid = lt.get("id", "")
+            if not lid:
+                continue
+            lname = lt.get("metadata", {}).get("name", "Light")
+            rname = light_room_name.get(lid, "")
+            lon = bool(lt.get("on", {}).get("on", False))
+            lbri = int(round(lt.get("dimming", {}).get("brightness", 100)))
+            lhex = self._extract_light_hex(lt, "#ffbd59")
+            has_color = isinstance(lt.get("color"), dict) or isinstance(lt.get("color_temperature"), dict)
+            parsed_lights.append(
+                HueLight(
+                    id=lid,
+                    name=lname,
+                    room_name=rname,
+                    on=lon,
+                    brightness=max(1, min(100, lbri)),
+                    color_hex=lhex,
+                    supports_color=has_color,
+                    icon=guess_room_icon(lname if rname == "" else rname),
+                )
+            )
         self.rooms = sorted(parsed_rooms, key=lambda r: r.name)
+        self.lights = sorted(parsed_lights, key=lambda l: (l.room_name.lower(), l.name.lower()))
         self.connected = True
         self._notify()
 
@@ -376,6 +446,7 @@ class HueClipV2Client(BaseHueClient):
         """Apply Hue CLIP v2 SSE event payload to in-memory room states."""
         changed = False
         gl_map = {r.grouped_light_id: r for r in self.rooms}
+        lt_map = {l.id: l for l in self.lights}
         for ev in events:
             for item in ev.get("data", []):
                 rtype = item.get("type")
@@ -388,13 +459,26 @@ class HueClipV2Client(BaseHueClient):
                     if "dimming" in item and "brightness" in item["dimming"]:
                         room.brightness = max(1, min(100, int(round(item["dimming"]["brightness"]))))
                         changed = True
-                elif rtype == "light" and iid in self._light_to_room:
-                    room = gl_map.get(self._light_to_room[iid])
-                    if room:
-                        new_hex = self._extract_light_hex(item, room.color_hex)
-                        if new_hex != room.color_hex:
-                            room.color_hex = new_hex
+                elif rtype == "light":
+                    if iid in lt_map:
+                        lt = lt_map[iid]
+                        if "on" in item and "on" in item["on"]:
+                            lt.on = bool(item["on"]["on"])
                             changed = True
+                        if "dimming" in item and "brightness" in item["dimming"]:
+                            lt.brightness = max(1, min(100, int(round(item["dimming"]["brightness"]))))
+                            changed = True
+                        new_lhex = self._extract_light_hex(item, lt.color_hex)
+                        if new_lhex != lt.color_hex:
+                            lt.color_hex = new_lhex
+                            changed = True
+                    if iid in self._light_to_room:
+                        room = gl_map.get(self._light_to_room[iid])
+                        if room:
+                            new_hex = self._extract_light_hex(item, room.color_hex)
+                            if new_hex != room.color_hex:
+                                room.color_hex = new_hex
+                                changed = True
         if changed:
             self._notify()
         return changed
@@ -498,5 +582,44 @@ class HueClipV2Client(BaseHueClient):
                 r.brightness = max(1, min(100, brightness))
             if hex_color is not None:
                 r.color_hex = hex_color
+        for lt in self.lights:
+            lt.on = on
+            if brightness is not None:
+                lt.brightness = max(1, min(100, brightness))
+            if hex_color is not None:
+                lt.color_hex = hex_color
         self._notify()
         await asyncio.gather(*(self._put(f"grouped_light/{r.grouped_light_id}", body) for r in self.rooms))
+
+    async def toggle_light(self, light_id: str) -> None:
+        lt = next((x for x in self.lights if x.id == light_id), None)
+        if not lt:
+            return
+        target = not lt.on
+        lt.on = target
+        self._notify()
+        await self._put(f"light/{light_id}", {"on": {"on": target}})
+
+    async def set_light_brightness(self, light_id: str, brightness: int) -> None:
+        lt = next((x for x in self.lights if x.id == light_id), None)
+        bri = max(1, min(100, int(brightness)))
+        if lt:
+            lt.on = True
+            lt.brightness = bri
+            self._notify()
+        await self._put(
+            f"light/{light_id}",
+            {"on": {"on": True}, "dimming": {"brightness": float(bri)}},
+        )
+
+    async def set_light_color(self, light_id: str, hex_color: str) -> None:
+        lt = next((x for x in self.lights if x.id == light_id), None)
+        x, y = hex_to_cie_xy(hex_color)
+        if lt:
+            lt.on = True
+            lt.color_hex = hex_color
+            self._notify()
+        await self._put(
+            f"light/{light_id}",
+            {"on": {"on": True}, "color": {"xy": {"x": x, "y": y}}},
+        )

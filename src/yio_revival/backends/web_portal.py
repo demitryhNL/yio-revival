@@ -81,84 +81,6 @@ class WebPortalServer:
             core._notify_ui()
             return web.json_response({"ok": True, "state": core.snapshot()})
 
-        # --- YouTube Music & HEOS ---
-        async def post_ytm_login(request):
-            body = await request.json()
-            ok, msg = await core.heos.login_ytmusic(
-                str(body.get("account", "")),
-                str(body.get("credential", "")),
-            )
-            core.status_message = msg
-            core._notify_ui()
-            return web.json_response({"ok": ok, "message": msg, "state": core.snapshot()})
-
-        async def post_ytm_logout(_request):
-            await core.heos.logout_ytmusic()
-            core.status_message = "Signed out of YouTube Music"
-            core._notify_ui()
-            return web.json_response({"ok": True, "state": core.snapshot()})
-
-        async def post_ytm_search(request):
-            body = await request.json()
-            await core.heos.search_ytmusic(str(body.get("query", "")))
-            return web.json_response({"ok": True, "state": core.snapshot()})
-
-        async def post_ytm_cast(request):
-            body = await request.json()
-            tid = str(body.get("track_id", ""))
-            track = next((t for t in core.heos.state.search_results if t.get("id") == tid), None)
-            if not track:
-                return web.json_response({"ok": False, "message": "Track not found"}, status=404)
-            ok, msg = await core.heos.cast_track(track)
-            core.status_message = msg
-            core._notify_ui()
-            return web.json_response({"ok": ok, "message": msg, "state": core.snapshot()})
-
-        async def post_ytm_playlist(request):
-            body = await request.json()
-            await core.heos.load_playlist(str(body.get("playlist_id", "")))
-            return web.json_response({"ok": True, "state": core.snapshot()})
-
-        async def post_heos_discover(_request):
-            ip = await core.heos.discover_heos()
-            if ip:
-                core.config.heos.host = ip
-                await core.heos.refresh_players()
-                core.config.heos.player_id = core.heos.state.active_pid
-                core.config.heos.player_name = core.heos.state.active_player_name
-                core.config.save(core.config_path)
-            return web.json_response({"ok": bool(ip), "ip": ip or "", "state": core.snapshot()})
-
-        async def post_heos_connect(request):
-            body = await request.json()
-            host = str(body.get("host", "")).strip()
-            core.heos.state.host = host
-            core.config.heos.host = host
-            players = await core.heos.refresh_players()
-            if players:
-                core.config.heos.player_id = core.heos.state.active_pid
-                core.config.heos.player_name = core.heos.state.active_player_name
-                core.config.save(core.config_path)
-            return web.json_response({"ok": bool(players), "state": core.snapshot()})
-
-        async def post_heos_player(request):
-            body = await request.json()
-            await core.heos.select_player(int(body.get("pid", 0)))
-            core.config.heos.player_id = core.heos.state.active_pid
-            core.config.heos.player_name = core.heos.state.active_player_name
-            core.config.save(core.config_path)
-            return web.json_response({"ok": True, "state": core.snapshot()})
-
-        async def post_heos_volume(request):
-            body = await request.json()
-            await core.heos.set_volume(int(body.get("level", 35)))
-            return web.json_response({"ok": True, "state": core.snapshot()})
-
-        async def post_media(request):
-            body = await request.json()
-            core.media_action(str(body.get("action", "")))
-            return web.json_response({"ok": True, "state": core.snapshot()})
-
         # --- Hue Bridge ---
         async def post_hue_discover(_request):
             ip = await core.hue.discover_bridge()
@@ -191,6 +113,21 @@ class WebPortalServer:
         async def post_hue_macro(request):
             body = await request.json()
             core.run_macro(str(body.get("name", "")))
+            return web.json_response({"ok": True, "state": core.snapshot()})
+
+        async def post_hue_light_toggle(request):
+            body = await request.json()
+            await core.hue.toggle_light(str(body.get("light_id", "")))
+            return web.json_response({"ok": True, "state": core.snapshot()})
+
+        async def post_hue_light_brightness(request):
+            body = await request.json()
+            await core.hue.set_light_brightness(str(body.get("light_id", "")), int(body.get("brightness", 80)))
+            return web.json_response({"ok": True, "state": core.snapshot()})
+
+        async def post_hue_light_color(request):
+            body = await request.json()
+            await core.hue.set_light_color(str(body.get("light_id", "")), str(body.get("hex", "#ffbd59")))
             return web.json_response({"ok": True, "state": core.snapshot()})
 
         # --- Android TV ---
@@ -238,42 +175,6 @@ class WebPortalServer:
             core._notify_ui()
             return web.json_response({"ok": ok, "message": msg, "state": core.snapshot()})
 
-        # --- Apps Hide & Reorder ---
-        async def post_apps_move(request):
-            body = await request.json()
-            core.move_app(str(body.get("id", "")), int(body.get("delta", 0)))
-            return web.json_response({"ok": True, "state": core.snapshot()})
-
-        async def post_apps_toggle_hidden(request):
-            body = await request.json()
-            core.toggle_app_hidden(str(body.get("id", "")))
-            return web.json_response({"ok": True, "state": core.snapshot()})
-
-        async def post_apps_reset(_request):
-            core.reset_app_layout()
-            return web.json_response({"ok": True, "state": core.snapshot()})
-
-        # --- Notes (backwards compatible with /api/notes) ---
-        async def get_notes(_request):
-            return web.json_response(core.notes.as_list())
-
-        async def post_note(request):
-            body = await request.json()
-            core.notes.add(str(body.get("text", "")))
-            return web.json_response(core.notes.as_list())
-
-        async def toggle_note(request):
-            core.notes.toggle(request.match_info["id"])
-            return web.json_response(core.notes.as_list())
-
-        async def delete_note(request):
-            core.notes.delete(request.match_info["id"])
-            return web.json_response(core.notes.as_list())
-
-        async def clear_done_notes(_request):
-            core.notes.clear_done()
-            return web.json_response(core.notes.as_list())
-
         # --- Wallpaper & System ---
         async def post_wallpaper_refresh(request):
             body = await request.json()
@@ -302,16 +203,7 @@ class WebPortalServer:
         app.router.add_get("/api/config/export", get_config_export)
         app.router.add_post("/api/config/import", post_config_import)
 
-        app.router.add_post("/api/ytmusic/login", post_ytm_login)
-        app.router.add_post("/api/ytmusic/logout", post_ytm_logout)
-        app.router.add_post("/api/ytmusic/search", post_ytm_search)
-        app.router.add_post("/api/ytmusic/cast", post_ytm_cast)
-        app.router.add_post("/api/ytmusic/playlist", post_ytm_playlist)
 
-        app.router.add_post("/api/heos/discover", post_heos_discover)
-        app.router.add_post("/api/heos/connect", post_heos_connect)
-        app.router.add_post("/api/heos/player", post_heos_player)
-        app.router.add_post("/api/heos/volume", post_heos_volume)
         app.router.add_post("/api/media", post_media)
 
         app.router.add_post("/api/hue/discover", post_hue_discover)
@@ -319,6 +211,9 @@ class WebPortalServer:
         app.router.add_post("/api/hue/toggle", post_hue_toggle)
         app.router.add_post("/api/hue/brightness", post_hue_brightness)
         app.router.add_post("/api/hue/macro", post_hue_macro)
+        app.router.add_post("/api/hue/light/toggle", post_hue_light_toggle)
+        app.router.add_post("/api/hue/light/brightness", post_hue_light_brightness)
+        app.router.add_post("/api/hue/light/color", post_hue_light_color)
 
         app.router.add_post("/api/tv/discover", post_tv_discover)
         app.router.add_post("/api/tv/pair/start", post_tv_pair_start)
@@ -328,15 +223,9 @@ class WebPortalServer:
         app.router.add_post("/api/wifi/scan", post_wifi_scan)
         app.router.add_post("/api/wifi/connect", post_wifi_connect)
 
-        app.router.add_post("/api/apps/move", post_apps_move)
         app.router.add_post("/api/apps/toggle-hidden", post_apps_toggle_hidden)
-        app.router.add_post("/api/apps/reset", post_apps_reset)
 
-        app.router.add_get("/api/notes", get_notes)
         app.router.add_post("/api/notes", post_note)
-        app.router.add_post("/api/notes/{id}/toggle", toggle_note)
-        app.router.add_delete("/api/notes/{id}", delete_note)
-        app.router.add_post("/api/notes/clear-done", clear_done_notes)
 
         app.router.add_post("/api/wallpaper/refresh", post_wallpaper_refresh)
         app.router.add_post("/api/system/action", post_system_action)
@@ -488,21 +377,15 @@ function mi(name,size,color){size=size||20;const k=MI_EMOJI[name]||(MI_PATHS[nam
 document.getElementById('brand-ico').innerHTML = mi('tune', 22, 'var(--accent)');
 const TABS = [
   ['dashboard',   'dashboard', 'Dashboard'],
-  ['ytmusic',     'music',     'YT Music & HEOS'],
   ['connections', 'wifi',      'Wi-Fi, Hue & TV'],
   ['settings',    'settings',  'All Settings'],
-  ['apps',        'apps',      'Apps Order'],
-  ['notes',       'notes',     'Notes'],
   ['system',      'build',     'System & Backup'],
 ];
 
 const PATH_TO_TAB = {
   '/': 'dashboard',
-  '/ytmusic': 'ytmusic',
   '/connections': 'connections',
   '/settings': 'settings',
-  '/apps': 'apps',
-  '/notes': 'notes',
   '/system': 'system',
 };
 
@@ -583,6 +466,7 @@ function renderDashboard() {
   const m = S.media || {};
   const wp = S.wallpaper || {};
   const rooms = S.rooms || [];
+  const lights = S.lights || [];
   return `
     <div class="grid">
       <div class="card">
@@ -619,7 +503,29 @@ function renderDashboard() {
       </div>
 
       <div class="card" style="grid-column: 1 / -1;">
-        <h2><span>${mi('lightbulb',20,'#fde68a')} Philips Hue Quick Controls</span>
+        <h2><span>${mi('lightbulb',20,'#fde68a')} All Individual Hue Lights (${lights.length})</span>
+          <span class="btn-group">
+            <button class="btn sm" onclick="api('/api/hue/macro',{name:'movie'})">${mi('movie',16)} Movie</button>
+            <button class="btn sm" onclick="api('/api/hue/macro',{name:'bright'})">${mi('wb_sunny',16)} Bright</button>
+            <button class="btn sm" onclick="api('/api/hue/macro',{name:'relax'})">${mi('relax',16)} Relax</button>
+            <button class="btn danger sm" onclick="api('/api/hue/macro',{name:'all_off'})">${mi('bedtime',16)} All Off</button>
+          </span>
+        </h2>
+        <div class="grid">
+          ${lights.map(l => `
+            <div class="stat">
+              <div class="row" style="padding:0 0 6px;border:0">
+                <div><b>${mi('lightbulb',18,l.on?l.colorHex:'var(--muted)')} ${esc(l.name)}</b><div class="sub" style="margin:0">${esc(l.roomName || 'Hue Light')}</div></div>
+                <button class="switch ${l.on ? 'on' : ''}" onclick="api('/api/hue/light/toggle',{light_id:'${esc(l.id)}'})">${l.on ? l.brightness + '%' : 'OFF'}</button>
+              </div>
+              <input type="range" min="1" max="100" value="${l.brightness}" onchange="api('/api/hue/light/brightness',{light_id:'${esc(l.id)}',brightness:Number(this.value)})" />
+            </div>
+          `).join('')}
+        </div>
+      </div>
+
+      <div class="card" style="grid-column: 1 / -1;">
+        <h2><span>${mi('weekend',20,'#fde68a')} Philips Hue Rooms</span>
           <span class="btn-group">
             <button class="btn sm" onclick="api('/api/hue/macro',{name:'movie'})">${mi('movie',16)} Movie</button>
             <button class="btn sm" onclick="api('/api/hue/macro',{name:'bright'})">${mi('wb_sunny',16)} Bright</button>
@@ -638,66 +544,6 @@ function renderDashboard() {
             </div>
           `).join('')}
         </div>
-      </div>
-    </div>
-  `;
-}
-
-function renderYtMusic() {
-  const h = S.heos || {};
-  return `
-    <div class="grid">
-      <div class="card">
-        <h2><span>${mi('music',20,'#ef4444')} YouTube Music Account Login</span></h2>
-        <div class="sub">
-          ${h.loggedIn
-            ? `Signed in as <b style="color:var(--ok)">${esc(h.account)}</b> — saved locally in <span class="mono">ytmusic_auth.json</span> (0600).`
-            : 'Paste your <span class="mono">music.youtube.com</span> browser <b>Cookie</b> header (from F12 → Network → <code>browse</code> request) or <code>ytmusicapi</code> JSON to unlock your real Liked Music &amp; Playlists.'}
-        </div>
-        <div style="display:flex;flex-direction:column;gap:8px">
-          <input id="ytm-acct" type="text" placeholder="Google email or @handle" value="${esc(h.account || '')}" />
-          <textarea id="ytm-cred" placeholder="Paste Cookie header (SAPISID=...) or ytmusicapi JSON here"></textarea>
-          <div class="btn-group">
-            <button class="btn primary" onclick="api('/api/ytmusic/login',{account:document.getElementById('ytm-acct').value, credential:document.getElementById('ytm-cred').value})">Save &amp; Sign In</button>
-            ${h.loggedIn ? `<button class="btn danger" onclick="api('/api/ytmusic/logout')">Sign Out</button>` : ''}
-          </div>
-        </div>
-      </div>
-
-      <div class="card">
-        <h2><span>${mi('speaker',20,'var(--accent)')} Denon / Marantz HEOS Speaker (TCP :1255)</span></h2>
-        <div class="sub">Connected: <b style="color:${h.connected ? 'var(--ok)' : 'var(--warn)'}">${h.connected ? 'Yes' : 'No'}</b> • Active: <b>${esc(h.activePlayerName || 'None')}</b></div>
-        <div style="display:flex;gap:8px;margin-bottom:10px">
-          <input id="heos-ip" type="text" placeholder="HEOS Speaker IP (e.g. 192.168.1.95)" value="${esc(h.host || '')}" />
-          <button class="btn" onclick="api('/api/heos/discover').then(d=>toast(d.ip?('Found HEOS: '+d.ip):'No HEOS found'))">Discover</button>
-          <button class="btn primary" onclick="api('/api/heos/connect',{host:document.getElementById('heos-ip').value})">Connect</button>
-        </div>
-        <div class="btn-group" style="margin-bottom:10px">
-          ${(h.players || []).map(p => `<button class="chip ${p.pid === h.activePid ? 'active' : ''}" onclick="api('/api/heos/player',{pid:${p.pid}})">${mi('speaker',16)} ${esc(p.name)}</button>`).join('')}
-        </div>
-        <div class="row">
-          <label>HEOS Volume (${h.volume || 0}%)</label>
-          <input style="max-width:220px" type="range" min="0" max="100" value="${h.volume || 35}" onchange="api('/api/heos/volume',{level:Number(this.value)})" />
-        </div>
-      </div>
-
-      <div class="card" style="grid-column: 1 / -1;">
-        <h2><span>${mi('search',20,'var(--accent)')} Search &amp; Cast to HEOS</span></h2>
-        ${h.loggedIn && (h.playlists || []).length ? `
-          <div class="btn-group" style="margin-bottom:10px">
-            ${h.playlists.map(pl => `<button class="chip ${h.activePlaylist === pl.id ? 'active' : ''}" onclick="api('/api/ytmusic/playlist',{playlist_id:'${esc(pl.id)}'})">${esc(pl.name)}</button>`).join('')}
-          </div>
-        ` : ''}
-        <div style="display:flex;gap:8px;margin-bottom:12px">
-          <input id="ytm-q" type="text" placeholder="Search artist, song, or album..." onkeydown="if(event.key==='Enter') api('/api/ytmusic/search',{query:this.value})" />
-          <button class="btn primary" onclick="api('/api/ytmusic/search',{query:document.getElementById('ytm-q').value})">Search</button>
-        </div>
-        ${(h.results || []).map(t => `
-          <div class="list-item">
-            <div><b>${esc(t.title)}</b><div class="sub" style="margin:0">${esc(t.artist)} • ${esc(t.duration || '')}</div></div>
-            <button class="btn primary sm" onclick="api('/api/ytmusic/cast',{track_id:'${esc(t.id)}'})">${mi('cast',16)} Cast to HEOS</button>
-          </div>
-        `).join('')}
       </div>
     </div>
   `;
@@ -813,7 +659,7 @@ function renderSettings() {
         </div>
         <div class="row">
           <label>Default Start Tab</label>
-          <div class="btn-group">${[[0,'home','Home'],[1,'lightbulb','Lights'],[2,'tv','TV'],[3,'apps','Apps']].map(([v,ic,l]) => `<button class="chip ${c.defaultTab===v?'active':''}" onclick="setSetting('ui','default_tab',${v})">${mi(ic,16)} ${l}</button>`).join('')}</div>
+          <div class="btn-group">${[[0,'home','Home'],[1,'lightbulb','Lights'],[2,'tv','TV'],[3,'settings','Setup']].map(([v,ic,l]) => `<button class="chip ${c.defaultTab===v?'active':''}" onclick="setSetting('ui','default_tab',${v})">${mi(ic,16)} ${l}</button>`).join('')}</div>
         </div>
         <div class="row"><label>Daily Cloud Wallpaper</label>${sw('ui','daily_wallpaper',c.dailyWallpaper)}</div>
         <div class="row"><label>24-Hour Clock</label>${sw('ui','clock_24h',c.clock24h)}</div>
@@ -842,57 +688,6 @@ function renderSettings() {
       </div>
     </div>
   `;
-}
-
-function renderApps() {
-  const apps = S.localApps || [];
-  return `
-    <div class="card">
-      <h2><span>${mi('apps',20,'var(--accent)')} Organize &amp; Hide Local Apps</span> <button class="btn danger sm" onclick="api('/api/apps/reset').then(()=>toast('Apps order reset'))">Reset Order</button></h2>
-      <div class="sub">Reorder or hide apps on your remote screen — changes apply immediately on the YIO Remote!</div>
-      ${apps.map((a, idx) => `
-        <div class="list-item" style="opacity:${a.hidden ? 0.5 : 1}">
-          <div>
-            <b>${mi(a.icon,20,'var(--accent)')} ${esc(a.name)}</b>
-            <span class="sub" style="margin-left:6px">${esc(a.subtitle)} ${a.hidden ? '• (Hidden)' : ''}</span>
-          </div>
-          <div class="btn-group">
-            <button class="btn sm" ${idx === 0 ? 'disabled' : ''} onclick="api('/api/apps/move',{id:'${esc(a.id)}',delta:-1})">▲</button>
-            <button class="btn sm" ${idx === apps.length - 1 ? 'disabled' : ''} onclick="api('/api/apps/move',{id:'${esc(a.id)}',delta:1})">▼</button>
-            <button class="btn sm ${a.hidden ? 'ok' : 'danger'}" onclick="api('/api/apps/toggle-hidden',{id:'${esc(a.id)}'})">${a.hidden ? 'Show' : 'Hide'}</button>
-          </div>
-        </div>
-      `).join('')}
-    </div>
-  `;
-}
-
-function renderNotes() {
-  const notes = S.notes || [];
-  return `
-    <div class="card">
-      <h2><span>${mi('notes',20,'var(--accent)')} Quick Notes &amp; Checklist</span> <button class="btn sm" onclick="api('/api/notes/clear-done',{}).then(refreshState)">Clear Completed</button></h2>
-      <div style="display:flex;gap:8px;margin-bottom:12px">
-        <input id="new-note" type="text" placeholder="Add a note (syncs immediately to remote)..." onkeydown="if(event.key==='Enter') addNoteWeb()" />
-        <button class="btn primary" onclick="addNoteWeb()">Add</button>
-      </div>
-      ${notes.length === 0 ? '<div class="sub">No notes yet.</div>' : notes.map(n => `
-        <div class="list-item">
-          <span class="${n.done ? 'done' : ''}" style="cursor:pointer;flex:1" onclick="fetch('/api/notes/${esc(n.id)}/toggle',{method:'POST'}).then(refreshState)">${n.done ? '☑' : '☐'} ${esc(n.text)}</span>
-          <button class="btn danger sm" onclick="fetch('/api/notes/${esc(n.id)}',{method:'DELETE'}).then(refreshState)">✕</button>
-        </div>
-      `).join('')}
-    </div>
-  `;
-}
-
-async function addNoteWeb() {
-  const el = document.getElementById('new-note');
-  const txt = (el.value || '').trim();
-  if (!txt) return;
-  await fetch('/api/notes', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({ text: txt }) });
-  el.value = '';
-  refreshState();
 }
 
 function renderSystem() {
@@ -943,11 +738,8 @@ function render() {
   renderTop();
   const v = document.getElementById('view');
   if (activeTab === 'dashboard')        v.innerHTML = renderDashboard();
-  else if (activeTab === 'ytmusic')     v.innerHTML = renderYtMusic();
   else if (activeTab === 'connections') v.innerHTML = renderConnections();
   else if (activeTab === 'settings')    v.innerHTML = renderSettings();
-  else if (activeTab === 'apps')        v.innerHTML = renderApps();
-  else if (activeTab === 'notes')       v.innerHTML = renderNotes();
   else if (activeTab === 'system')      v.innerHTML = renderSystem();
 }
 

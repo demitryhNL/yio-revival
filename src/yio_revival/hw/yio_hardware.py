@@ -158,6 +158,7 @@ class BaseHardware:
         self.on_ambient_light: Callable[[int], None] | None = None
         self.haptics_enabled = True
         self.asleep = False
+        self.proximity_monitor_active = False
         self._brightness = 80
         self._buttons_sm = ButtonStateMachine(long_press_sec=long_press_ms / 1000.0)
 
@@ -385,10 +386,17 @@ class YioPiHardware(BaseHardware):
         # BQ27441 fuel gauge
         self._has_battery = self.bus.probe(ADDR_BQ27441)
 
-        # APDS-9960 proximity + ALS
+        # APDS-9960 proximity (hand-wave wake) + ALS (auto-brightness)
         self._has_apds = self.bus.probe(ADDR_APDS9960)
+        self._last_prox_wake = 0.0
         if self._has_apds:
-            # Power ON + Proximity Enable + ALS Enable (0x07)
+            # PPULSE (0x8E): 16us pulse length (bits 7:6 = 10) + 8 pulses (bits 5:0 = 7) -> 0x87
+            self.bus.write_reg8(ADDR_APDS9960, 0x8E, 0x87)
+            # CONTROL (0x8F): 100mA LED drive (00) + 4x PGAIN (10 -> 0x08) + 1x AGAIN (00)
+            self.bus.write_reg8(ADDR_APDS9960, 0x8F, 0x08)
+            # CONFIG2 (0x90): 150% LED boost (0x11) for crisp hand-wave range through glass
+            self.bus.write_reg8(ADDR_APDS9960, 0x90, 0x11)
+            # ENABLE (0x80): Power ON + ALS Enable + Proximity Enable (0x07)
             self.bus.write_reg8(ADDR_APDS9960, 0x80, 0x07)
 
     def haptic(self, effect: str = "click") -> None:
@@ -453,9 +461,12 @@ class YioPiHardware(BaseHardware):
         while True:
             try:
                 if self._has_apds:
-                    if self.asleep and self.on_proximity_wake:
+                    if (self.asleep or self.proximity_monitor_active) and self.on_proximity_wake:
                         pdata = self.bus.read_reg8(ADDR_APDS9960, 0x9C)
-                        if pdata > 40:
+                        now = time.monotonic()
+                        if pdata >= 25 and (now - self._last_prox_wake) >= 1.5:
+                            self._last_prox_wake = now
+                            log.info("APDS-9960 hand-wave wake triggered (pdata=%d)", pdata)
                             self.on_proximity_wake()
                     elif not self.asleep and tick % 8 == 0 and self.on_ambient_light:
                         clear_lux = self.bus.read_reg16_le(ADDR_APDS9960, 0x94)

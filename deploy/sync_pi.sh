@@ -12,13 +12,12 @@ TARGET="${1:-${YIO_HOST:-pi@yio.local}}"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 REMOTE_TMP="/tmp/yio-revival-sync"
 
-echo "[1/3] Syncing src/, apps/, and deploy/ to $TARGET over SSH..."
+echo "[1/3] Syncing src/ and deploy/ to $TARGET over SSH..."
 rsync -az --delete \
   --exclude '__pycache__' \
   --exclude '*.pyc' \
   --exclude '.venv' \
   "$SCRIPT_DIR/src" \
-  "$SCRIPT_DIR/apps" \
   "$SCRIPT_DIR/deploy" \
   "$SCRIPT_DIR/pyproject.toml" \
   "$TARGET:$REMOTE_TMP/"
@@ -26,10 +25,9 @@ rsync -az --delete \
 echo "[2/3] Installing updated files into /opt/yio/ and restarting service..."
 ssh "$TARGET" bash -s <<'EOF'
 set -euo pipefail
-sudo mkdir -p /opt/yio/revival /opt/yio/apps
+sudo mkdir -p /opt/yio/revival
 sudo rsync -a --delete /tmp/yio-revival-sync/src/ /opt/yio/revival/src/
 sudo cp /tmp/yio-revival-sync/pyproject.toml /opt/yio/revival/pyproject.toml
-sudo rsync -a /tmp/yio-revival-sync/apps/ /opt/yio/apps/
 sudo cp /tmp/yio-revival-sync/deploy/yio-revival.service /etc/systemd/system/yio-revival.service
 sudo systemctl daemon-reload
 sudo systemctl restart yio-revival.service

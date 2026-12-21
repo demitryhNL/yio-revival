@@ -27,6 +27,18 @@ class HueRoom:
 
 
 @dataclass
+class HueLight:
+    id: str                # Individual light resource ID (/clip/v2/resource/light/{id})
+    name: str
+    room_name: str = ""
+    on: bool = False
+    brightness: int = 100  # 1..100
+    color_hex: str = "#ffbd59"
+    supports_color: bool = True
+    icon: str = "lightbulb"
+
+
+@dataclass
 class TvState:
     connected: bool = False
     paired: bool = False

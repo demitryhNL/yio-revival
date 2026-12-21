@@ -1,9 +1,0 @@
-{
-  "id": "converter",
-  "name": "Converter",
-  "subtitle": "Temp, cooking, EUR",
-  "icon": "straighten",
-  "accent_hex": "#14b8a6",
-  "entry": "Main.qml",
-  "status": "installed"
-}
