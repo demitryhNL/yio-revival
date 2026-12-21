@@ -16,11 +16,11 @@ Window {
     property var ui: bridge.state || ({})
     property var cachedLights: []
     property var cachedRooms: []
-    property var cachedTvApps: []
+    property var cachedNotes: []
     property var cachedCities: ["Doetinchem", "Ede", "Silvolde"]
     property string _sigLights: ""
     property string _sigRooms: ""
-    property string _sigTvApps: ""
+    property string _sigNotes: ""
     property string _sigCities: ""
 
     function syncCachedLists() {
@@ -29,8 +29,8 @@ Window {
         if (ls !== _sigLights) { _sigLights = ls; cachedLights = l }
         var r = st.rooms || [], rs = JSON.stringify(r)
         if (rs !== _sigRooms) { _sigRooms = rs; cachedRooms = r }
-        var t = st.tvApps || [], ts = JSON.stringify(t)
-        if (ts !== _sigTvApps) { _sigTvApps = ts; cachedTvApps = t }
+        var nt = st.notes || [], nts = JSON.stringify(nt)
+        if (nts !== _sigNotes) { _sigNotes = nts; cachedNotes = nt }
         var wc = st.weatherCities || ["Doetinchem", "Ede", "Silvolde"], wcs = JSON.stringify(wc)
         if (wcs !== _sigCities) { _sigCities = wcs; cachedCities = wc }
     }
@@ -65,6 +65,7 @@ Window {
     property bool showPinModal: false
     property string pinEntry: ""
     property bool showWifiModal: false
+    property bool showNotesModal: false
     property string selectedWifiSsid: ""
     property string wifiPassword: ""
     property string clockText: Qt.formatTime(new Date(), (cfg && cfg.clock24h === false) ? "h:mm AP" : "HH:mm")
@@ -276,12 +277,12 @@ Window {
                                 radius: 12
                                 color: "#88121620"
                                 border.color: "#33ffffff"
-                                implicitWidth: homeWeatherTxt.implicitWidth + 50
+                                implicitWidth: homeWeatherTxt.implicitWidth + 44
                                 implicitHeight: 28
                                 Row {
                                     anchors.centerIn: parent
                                     spacing: 6
-                                    MaterialIcon { anchors.verticalCenter: parent.verticalCenter; name: homeWeatherTxt.w.icon || "partly_cloudy"; size: 18; color: "#fde68a" }
+                                    MaterialIcon { anchors.verticalCenter: parent.verticalCenter; name: homeWeatherTxt.w.icon || "partly_cloudy"; size: 17; color: "#fde68a" }
                                     Text {
                                         id: homeWeatherTxt
                                         anchors.verticalCenter: parent.verticalCenter
@@ -291,6 +292,34 @@ Window {
                                         text: tStr + " • " + (root.cfg.weatherCity || "Doetinchem")
                                         color: "#f8fafc"
                                         font.pixelSize: 12
+                                    }
+                                }
+                            }
+                            // Quick Notes Shortcut Pill on Home Page
+                            Rectangle {
+                                radius: 12
+                                color: "#88121620"
+                                border.color: "#33ffffff"
+                                implicitWidth: homeNotesRow.implicitWidth + 18
+                                implicitHeight: 28
+                                Row {
+                                    id: homeNotesRow
+                                    anchors.centerIn: parent
+                                    spacing: 5
+                                    MaterialIcon { anchors.verticalCenter: parent.verticalCenter; name: "notes"; size: 16; color: "#fbbf24" }
+                                    Text {
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        text: "Notes" + ((root.ui.openNotesCount || 0) > 0 ? (" (" + root.ui.openNotesCount + ")") : "")
+                                        color: "#f8fafc"
+                                        font.pixelSize: 12
+                                        font.weight: Font.Medium
+                                    }
+                                }
+                                MouseArea {
+                                    anchors.fill: parent
+                                    onClicked: {
+                                        bridge.haptic("click")
+                                        root.showNotesModal = true
                                     }
                                 }
                             }
@@ -858,40 +887,112 @@ Window {
                         }
                     }
 
-                    Text {
-                        text: "LAUNCH APP"
-                        color: "#8e97a8"
-                        font.pixelSize: 13
-                        font.letterSpacing: 1.2
-                        font.weight: Font.DemiBold
-                    }
-
-                    GridLayout {
+                    // NOW PLAYING COVER ART & PLAYBACK CARD
+                    Rectangle {
+                        id: tvNowPlayingCard
+                        property var np: root.ui.tvNowPlaying || ({})
+                        property string npAccent: np.accentHex || "#38bdf8"
                         Layout.fillWidth: true
-                        columns: 2
-                        columnSpacing: 12
-                        rowSpacing: 12
+                        Layout.preferredHeight: 332
+                        radius: 26
+                        color: "#181c26"
+                        border.width: 1.5
+                        border.color: root.hexAlpha(npAccent, 0.5)
 
-                        Repeater {
-                            model: root.cachedTvApps
-                            delegate: Rectangle {
-                                Layout.fillWidth: true
-                                Layout.preferredHeight: 82
-                                radius: 22
-                                color: tvAppMa.pressed ? "#2a3040" : "#1c202a"
-                                border.color: root.hexAlpha(modelData.accent, 0.45)
+                        ColumnLayout {
+                            anchors.fill: parent
+                            anchors.margins: 18
+                            spacing: 14
 
-                                ColumnLayout {
-                                    anchors.fill: parent
-                                    anchors.margins: 16
-                                    spacing: 2
-                                    Text { text: modelData.name; color: modelData.accent; font.pixelSize: 17; font.weight: Font.Bold }
-                                    Text { text: modelData.url === "HOME" ? "Home screen" : "Deep link"; color: "#8891a2"; font.pixelSize: 13 }
+                            Text {
+                                text: "NOW PLAYING"
+                                color: "#8e97a8"
+                                font.pixelSize: 12
+                                font.letterSpacing: 1.2
+                                font.weight: Font.DemiBold
+                            }
+
+                            // Cover Art Box (live artwork image when available, rich Material You cover fallback)
+                            Rectangle {
+                                Layout.alignment: Qt.AlignHCenter
+                                width: 152
+                                height: 152
+                                radius: 26
+                                clip: true
+                                color: root.hexAlpha(tvNowPlayingCard.npAccent, 0.22)
+                                border.width: 1.5
+                                border.color: root.hexAlpha(tvNowPlayingCard.npAccent, 0.6)
+
+                                MaterialIcon {
+                                    anchors.centerIn: parent
+                                    name: tvNowPlayingCard.np.icon || "tv"
+                                    size: 72
+                                    color: tvNowPlayingCard.npAccent
+                                    visible: !tvCoverImg.visible
                                 }
-                                MouseArea {
-                                    id: tvAppMa
+
+                                Image {
+                                    id: tvCoverImg
                                     anchors.fill: parent
-                                    onClicked: bridge.launchTvApp(modelData.name, modelData.url)
+                                    fillMode: Image.PreserveAspectCrop
+                                    sourceSize.width: 152
+                                    sourceSize.height: 152
+                                    asynchronous: true
+                                    cache: true
+                                    smooth: false
+                                    visible: (tvNowPlayingCard.np.artworkUrl || "").length > 0 && status === Image.Ready
+                                    source: tvNowPlayingCard.np.artworkUrl || ""
+                                }
+                            }
+
+                            ColumnLayout {
+                                Layout.fillWidth: true
+                                spacing: 2
+                                Text {
+                                    Layout.alignment: Qt.AlignHCenter
+                                    text: tvNowPlayingCard.np.title || "TV Standby"
+                                    color: "#ffffff"
+                                    font.pixelSize: 22
+                                    font.weight: Font.Bold
+                                    elide: Text.ElideRight
+                                }
+                                Text {
+                                    Layout.alignment: Qt.AlignHCenter
+                                    text: tvNowPlayingCard.np.subtitle || "Android TV"
+                                    color: "#9aa3b2"
+                                    font.pixelSize: 13
+                                    elide: Text.ElideRight
+                                }
+                            }
+
+                            // Playback Transport Controls (Prev | Play/Pause | Next | Back | Home)
+                            RowLayout {
+                                Layout.fillWidth: true
+                                spacing: 8
+                                Repeater {
+                                    model: [
+                                        { key: "BACK",             ico: "backspace",     primary: false },
+                                        { key: "MEDIA_PREVIOUS",   ico: "skip_previous", primary: false },
+                                        { key: "MEDIA_PLAY_PAUSE", ico: "play",          primary: true  },
+                                        { key: "MEDIA_NEXT",       ico: "skip_next",     primary: false },
+                                        { key: "HOME",             ico: "home",          primary: false }
+                                    ]
+                                    delegate: Rectangle {
+                                        Layout.fillWidth: true
+                                        Layout.preferredHeight: 44
+                                        radius: 14
+                                        color: modelData.primary ? tvNowPlayingCard.npAccent : "#262d3d"
+                                        MaterialIcon {
+                                            anchors.centerIn: parent
+                                            name: modelData.ico
+                                            size: modelData.primary ? 26 : 22
+                                            color: modelData.primary ? "#0b0e14" : "#ffffff"
+                                        }
+                                        MouseArea {
+                                            anchors.fill: parent
+                                            onClicked: bridge.sendTvKey(modelData.key)
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -1957,10 +2058,114 @@ Window {
                                 root.activeLight = null
                                 root.showPinModal = false
                                 root.showWifiModal = false
+                                root.showNotesModal = false
                                 touchKeyboard.userHidden = true
                                 root.currentTab = modelData.idx
                             }
                         }
+                    }
+                }
+            }
+        }
+    }
+
+    // =========================================================================
+    // NOTES OVERLAY (Opened from Home Page Notes Shortcut)
+    // =========================================================================
+    Rectangle {
+        id: notesOverlay
+        anchors.fill: parent
+        color: "#111318"
+        visible: root.showNotesModal
+        z: 40
+
+        ColumnLayout {
+            anchors.fill: parent
+            anchors.margins: 16
+            spacing: 12
+
+            RowLayout {
+                Layout.fillWidth: true
+                MaterialIcon { name: "notes"; size: 24; color: "#fbbf24" }
+                Text {
+                    Layout.leftMargin: 6
+                    text: "Notes & Checklist"
+                    color: "#ffffff"
+                    font.pixelSize: 20
+                    font.weight: Font.Bold
+                }
+                Item { Layout.fillWidth: true }
+                Button { text: "Clear Done"; onClicked: bridge.clearDoneNotes() }
+                Button { text: "Done"; onClicked: { touchKeyboard.userHidden = true; root.showNotesModal = false } }
+            }
+
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 8
+                TextField {
+                    id: noteInputField
+                    Layout.fillWidth: true
+                    placeholderText: "Add a quick note..."
+                    color: "#ffffff"
+                    onAccepted: {
+                        if (text.trim().length > 0) {
+                            bridge.addNote(text.trim())
+                            text = ""
+                        }
+                    }
+                }
+                Button {
+                    text: "Add"
+                    onClicked: {
+                        if (noteInputField.text.trim().length > 0) {
+                            bridge.addNote(noteInputField.text.trim())
+                            noteInputField.text = ""
+                        }
+                    }
+                }
+            }
+
+            ListView {
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                clip: true
+                spacing: 8
+                boundsBehavior: Flickable.StopAtBounds
+                model: root.cachedNotes
+                delegate: Rectangle {
+                    width: ListView.view.width
+                    height: 54
+                    radius: 16
+                    color: "#1c202a"
+                    border.color: "#2a2f3d"
+                    RowLayout {
+                        anchors.fill: parent
+                        anchors.leftMargin: 14
+                        anchors.rightMargin: 10
+                        spacing: 10
+                        MaterialIcon {
+                            name: modelData.done ? "check_box" : "check_box_blank"
+                            size: 24
+                            color: modelData.done ? "#fbbf24" : "#9aa3b2"
+                        }
+                        Text {
+                            text: modelData.text
+                            color: modelData.done ? "#6b7485" : "#ffffff"
+                            font.strikeout: modelData.done
+                            font.pixelSize: 15
+                            elide: Text.ElideRight
+                            Layout.fillWidth: true
+                        }
+                        Rectangle {
+                            width: 32; height: 32; radius: 10; color: "#262b38"
+                            MaterialIcon { anchors.centerIn: parent; name: "close"; size: 18; color: "#9aa3b2" }
+                            MouseArea { anchors.fill: parent; onClicked: bridge.deleteNote(modelData.id) }
+                        }
+                    }
+                    MouseArea {
+                        anchors.fill: parent
+                        anchors.rightMargin: 46
+                        onClicked: bridge.toggleNote(modelData.id)
                     }
                 }
             }

@@ -156,3 +156,38 @@ def guess_room_icon(name: str) -> str:
     if any(k in n for k in ("garden", "tuin", "patio", "balcon")):
         return "yard"
     return "lightbulb"
+
+
+TV_APP_CATALOG: list[tuple[tuple[str, ...], str, str, str]] = [
+    (("youtube",),              "YouTube",       "#ef4444", "play"),
+    (("netflix",),              "Netflix",       "#e50914", "movie"),
+    (("disney",),               "Disney+",       "#38bdf8", "star"),
+    (("spotify",),              "Spotify",       "#22c55e", "music"),
+    (("plex",),                 "Plex",          "#f59e0b", "movie"),
+    (("jellyfin",),             "Jellyfin",      "#a855f7", "movie"),
+    (("kodi",),                 "Kodi",          "#38bdf8", "movie"),
+    (("videoland",),            "Videoland",     "#ef4444", "movie"),
+    (("npo",),                  "NPO Start",     "#f97316", "tv"),
+    (("ziggo",),                "Ziggo GO",      "#f97316", "tv"),
+    (("amazon", "prime"),       "Prime Video",   "#0ea5e9", "movie"),
+    (("appletv", "atve"),       "Apple TV+",     "#94a3b8", "tv"),
+    (("hbo", "max"),            "Max",           "#6366f1", "movie"),
+    (("viaplay",),              "Viaplay",       "#f43f5e", "movie"),
+    (("twitch",),               "Twitch",        "#a855f7", "tv"),
+    (("home", "launcher", "tvlauncher"), "Home Screen", "#38bdf8", "home"),
+]
+
+
+def describe_tv_app(raw_app: str) -> dict[str, str]:
+    """Turn an Android TV package ID or app name into friendly Now Playing cover-art metadata."""
+    val = (raw_app or "").strip()
+    low = val.lower()
+    if not low or low in ("standby", "off"):
+        return {"title": "TV Standby", "accentHex": "#475569", "icon": "tv", "packageName": val}
+    for keys, title, accent, icon in TV_APP_CATALOG:
+        if any(k in low for k in keys):
+            return {"title": title, "accentHex": accent, "icon": icon, "packageName": val}
+    # Clean unknown package names (e.g. com.example.myapp -> Myapp)
+    pretty = val.split(".")[-1].replace("_", " ").replace("-", " ").title() if "." in val else val
+    return {"title": pretty or "Android TV", "accentHex": "#38bdf8", "icon": "tv", "packageName": val}
+

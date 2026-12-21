@@ -175,6 +175,27 @@ class WebPortalServer:
             core._notify_ui()
             return web.json_response({"ok": ok, "message": msg, "state": core.snapshot()})
 
+        # --- Notes ---
+        async def get_notes(_request):
+            return web.json_response({"notes": core.notes.as_list()})
+
+        async def post_notes(request):
+            body = await request.json()
+            core.notes.add(str(body.get("text", "")))
+            return web.json_response({"ok": True, "notes": core.notes.as_list(), "state": core.snapshot()})
+
+        async def toggle_note(request):
+            core.notes.toggle(request.match_info["id"])
+            return web.json_response({"ok": True, "notes": core.notes.as_list(), "state": core.snapshot()})
+
+        async def delete_note(request):
+            core.notes.delete(request.match_info["id"])
+            return web.json_response({"ok": True, "notes": core.notes.as_list(), "state": core.snapshot()})
+
+        async def clear_done_notes(_request):
+            core.notes.clear_done()
+            return web.json_response({"ok": True, "notes": core.notes.as_list(), "state": core.snapshot()})
+
         # --- Wallpaper & System ---
         async def post_wallpaper_refresh(request):
             body = await request.json()
@@ -194,7 +215,7 @@ class WebPortalServer:
             return web.json_response({"ok": True, "state": core.snapshot()})
 
         app = web.Application()
-        for route in ("/", "/ytmusic", "/connections", "/settings", "/apps", "/notes", "/system"):
+        for route in ("/", "/connections", "/settings", "/notes", "/system"):
             app.router.add_get(route, serve_spa)
 
         app.router.add_get("/api/state", get_state)
@@ -222,6 +243,11 @@ class WebPortalServer:
 
         app.router.add_post("/api/wifi/scan", post_wifi_scan)
         app.router.add_post("/api/wifi/connect", post_wifi_connect)
+        app.router.add_get("/api/notes", get_notes)
+        app.router.add_post("/api/notes", post_notes)
+        app.router.add_post("/api/notes/{id}/toggle", toggle_note)
+        app.router.add_delete("/api/notes/{id}", delete_note)
+        app.router.add_post("/api/notes/clear-done", clear_done_notes)
 
         app.router.add_post("/api/apps/toggle-hidden", post_apps_toggle_hidden)
 
@@ -379,6 +405,7 @@ const TABS = [
   ['dashboard',   'dashboard', 'Dashboard'],
   ['connections', 'wifi',      'Wi-Fi, Hue & TV'],
   ['settings',    'settings',  'All Settings'],
+  ['notes',       'notes',     'Notes'],
   ['system',      'build',     'System & Backup'],
 ];
 
@@ -386,6 +413,7 @@ const PATH_TO_TAB = {
   '/': 'dashboard',
   '/connections': 'connections',
   '/settings': 'settings',
+  '/notes': 'notes',
   '/system': 'system',
 };
 
@@ -690,6 +718,31 @@ function renderSettings() {
   `;
 }
 
+function renderNotes() {
+  const notes = S.notes || [];
+  return `
+    <div class="card">
+      <h2><span>${mi('notes',20,'#fbbf24')} Quick Notes &amp; Checklist</span>
+        <button class="btn sm" onclick="api('/api/notes/clear-done',{}).then(()=>toast('Cleared completed notes'))">Clear Completed</button>
+      </h2>
+      <div class="sub">Synced live with the Notes shortcut on your YIO Remote Home page.</div>
+      <div class="input-row" style="margin-bottom:12px">
+        <input id="note-new" type="text" placeholder="Type a note and press Enter..." onkeydown="if(event.key==='Enter'){api('/api/notes',{text:this.value});this.value=''}" />
+        <button class="btn primary" onclick="const i=document.getElementById('note-new');api('/api/notes',{text:i.value});i.value=''">Add</button>
+      </div>
+      ${notes.length ? notes.map(n => `
+        <div class="list-item">
+          <span class="${n.done ? 'done' : ''}" style="cursor:pointer;flex:1;display:inline-flex;align-items:center;gap:8px" onclick="api('/api/notes/${esc(n.id)}/toggle',{})">
+            ${mi(n.done ? 'check_box' : 'check_box_blank', 20, n.done ? '#fbbf24' : 'var(--muted)')}
+            <span>${esc(n.text)}</span>
+          </span>
+          <button class="btn danger sm" onclick="fetch('/api/notes/${esc(n.id)}',{method:'DELETE'}).then(refreshState)">${mi('close',16)}</button>
+        </div>
+      `).join('') : '<div class="sub">No notes yet.</div>'}
+    </div>
+  `;
+}
+
 function renderSystem() {
   return `
     <div class="grid">
@@ -740,6 +793,7 @@ function render() {
   if (activeTab === 'dashboard')        v.innerHTML = renderDashboard();
   else if (activeTab === 'connections') v.innerHTML = renderConnections();
   else if (activeTab === 'settings')    v.innerHTML = renderSettings();
+  else if (activeTab === 'notes')       v.innerHTML = renderNotes();
   else if (activeTab === 'system')      v.innerHTML = renderSystem();
 }
 

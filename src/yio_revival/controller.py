@@ -12,6 +12,7 @@ from typing import Any
 from yio_revival.backends.hue_client import BaseHueClient, HueClipV2Client, MockHueClient
 from yio_revival.backends.local_services import (
     DailyWallpaperService,
+    NotesStore,
     WeatherService,
     WifiService,
     read_system_telemetry,
@@ -20,7 +21,7 @@ from yio_revival.backends.tv_client import AndroidTvRemoteV2Client, BaseTvClient
 from yio_revival.backends.web_portal import WebPortalServer
 from yio_revival.config import WEATHER_CITIES, AppConfig
 from yio_revival.hw.yio_hardware import BaseHardware, ButtonEvent, create_hardware
-from yio_revival.models import ANDROID_TV_APPS, BatteryState
+from yio_revival.models import BatteryState, describe_tv_app
 
 log = logging.getLogger(__name__)
 
@@ -78,6 +79,7 @@ class RemoteCore:
             mock=mock_hue and mock_tv,
         )
         self.wifi = WifiService(mock=mock_hw)
+        self.notes = NotesStore(config_path.parent / "notes.json")
         self.web_portal = WebPortalServer(self)
         self.sys_info: dict[str, Any] = read_system_telemetry()
 
@@ -98,6 +100,7 @@ class RemoteCore:
         self.hw.on_ambient_light = self._on_ambient_light
         self.hue.on_state_changed = self._notify_ui
         self.tv.on_state_changed = self._notify_ui
+        self.notes.on_changed = self._notify_ui
 
     def set_ui_callback(self, cb) -> None:
         self._ui_notify_cb = cb
@@ -441,16 +444,19 @@ class RemoteCore:
             self.submit(self.tv.send_key(tv_map[action]))
 
     def _active_media_snapshot(self) -> dict[str, Any]:
+        app_info = describe_tv_app(self.tv.state.current_app)
         if self.tv.state.power_on and self.tv.state.current_app not in ("", "Home", "Standby", "Settings"):
             return {
                 "active": True,
                 "kind": "tv",
-                "title": self.tv.state.current_app,
+                "title": app_info["title"],
                 "subtitle": f"Playing on {self.tv.state.name}",
                 "source": "Android TV",
                 "playing": True,
                 "volume": self.tv.state.volume,
-                "accentHex": "#38bdf8",
+                "accentHex": app_info["accentHex"],
+                "icon": app_info["icon"],
+                "artworkUrl": "",
             }
         return {
             "active": False,
@@ -461,10 +467,15 @@ class RemoteCore:
             "playing": False,
             "volume": 0,
             "accentHex": "#38bdf8",
+            "icon": "tv",
+            "artworkUrl": "",
         }
 
     def snapshot(self) -> dict[str, Any]:
         """Plain JSON-serializable state snapshot consumed directly by QML and Web Portal."""
+        app_info = describe_tv_app(self.tv.state.current_app if self.tv.state.power_on else "Standby")
+        notes_list = self.notes.as_list()
+        open_notes = sum(1 for n in notes_list if not n.get("done"))
         return {
             "hueConnected": self.hue.connected,
             "hueBridgeIp": self.hue.bridge_ip or self.config.hue.bridge_ip,
@@ -504,8 +515,16 @@ class RemoteCore:
             "tvPowerOn": self.tv.state.power_on,
             "tvVolume": self.tv.state.volume,
             "tvMuted": self.tv.state.muted,
-            "tvCurrentApp": self.tv.state.current_app,
-            "tvApps": ANDROID_TV_APPS,
+            "tvCurrentApp": app_info["title"],
+            "tvNowPlaying": {
+                "active": self.tv.state.power_on,
+                "title": app_info["title"],
+                "packageName": app_info["packageName"],
+                "subtitle": (f"Now playing on {self.tv.state.name}" if self.tv.state.power_on else "TV is in standby"),
+                "accentHex": app_info["accentHex"],
+                "icon": app_info["icon"],
+                "artworkUrl": "",
+            },
             "media": self._active_media_snapshot(),
             "wallpaper": self.wallpaper.data,
             "batteryPct": self.battery.soc_pct,
@@ -543,6 +562,8 @@ class RemoteCore:
             "statusMessage": self.status_message,
             "weather": self.weather.data,
             "wifi": self.wifi.as_dict(),
+            "notes": notes_list,
+            "openNotesCount": open_notes,
             "sysInfo": self.sys_info,
         }
 
@@ -669,6 +690,30 @@ def build_qt_bridge(core: RemoteCore):
         @pyqtSlot(str)
         def mediaAction(self, action: str) -> None:
             self._core.media_action(action)
+
+        @pyqtSlot(str)
+        def addNote(self, text: str) -> None:
+            self._core.touch_activity()
+            self._core.hw.haptic("click")
+            self._core.notes.add(text)
+
+        @pyqtSlot(str)
+        def toggleNote(self, note_id: str) -> None:
+            self._core.touch_activity()
+            self._core.hw.haptic("click")
+            self._core.notes.toggle(note_id)
+
+        @pyqtSlot(str)
+        def deleteNote(self, note_id: str) -> None:
+            self._core.touch_activity()
+            self._core.hw.haptic("click")
+            self._core.notes.delete(note_id)
+
+        @pyqtSlot()
+        def clearDoneNotes(self) -> None:
+            self._core.touch_activity()
+            self._core.hw.haptic("click")
+            self._core.notes.clear_done()
 
         @pyqtSlot()
         def refreshSysInfo(self) -> None:
