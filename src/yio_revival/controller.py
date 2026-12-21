@@ -96,6 +96,7 @@ class RemoteCore:
         self.ambience_remaining_sec: int = 0
 
         self.battery = BatteryState()
+        self.dock_clock_active = False
         self.local_apps = discover_local_apps(app_dirs)
         self.last_activity = time.monotonic()
         self.status_message = ""
@@ -175,15 +176,20 @@ class RemoteCore:
     # --- Power / Sleep / Sensors ---
     def touch_activity(self) -> None:
         self.last_activity = time.monotonic()
-        if self.hw.asleep:
+        if self.hw.asleep or self.dock_clock_active:
             self.wake()
 
     def wake(self) -> None:
         self.last_activity = time.monotonic()
+        was_dock = self.dock_clock_active
+        self.dock_clock_active = False
         self.hw.wake_display(self.config.hardware.manual_brightness)
+        if was_dock:
+            self.hw.set_brightness(self.config.hardware.manual_brightness)
         self._notify_ui()
 
     def sleep_now(self) -> None:
+        self.dock_clock_active = False
         self.hw.sleep_display()
         self._notify_ui()
 
@@ -194,22 +200,50 @@ class RemoteCore:
     async def _idle_sleep_watchdog(self) -> None:
         while True:
             await asyncio.sleep(2.0)
+            idle_sec = time.monotonic() - self.last_activity
             timeout = self.config.hardware.sleep_timeout_sec
+
+            if self.battery.charging and self.config.hardware.dock_standby_clock:
+                # On charging dock: show burn-in-safe moving StandBy clock after short idle
+                dock_delay = min(15, timeout) if timeout > 0 else 15
+                if not self.dock_clock_active and idle_sec >= dock_delay:
+                    log.info("Docked & idle (%ss): entering Dock StandBy Clock", dock_delay)
+                    if self.hw.asleep:
+                        self.hw.wake_display(30)
+                    else:
+                        self.hw.set_brightness(30)
+                    self.dock_clock_active = True
+                    self._notify_ui()
+                continue
+
+            if self.dock_clock_active and not self.battery.charging:
+                self.wake()
+                continue
+
             dock_hold = self.battery.charging and self.config.hardware.keep_awake_on_dock
             if timeout > 0 and not self.hw.asleep and not dock_hold:
-                if (time.monotonic() - self.last_activity) >= timeout:
+                if idle_sec >= timeout:
                     log.info("Idle timeout (%ss) reached; putting Sharp LCD to sleep", timeout)
                     self.hw.sleep_display()
                     self._notify_ui()
 
     def _on_battery_update(self, bat: BatteryState) -> None:
-        changed = (bat.soc_pct != self.battery.soc_pct) or (bat.charging != self.battery.charging)
+        was_charging = self.battery.charging
+        changed = (bat.soc_pct != self.battery.soc_pct) or (bat.charging != was_charging)
         self.battery = bat
+        if bat.charging and not was_charging:
+            # Just placed on charger dock — reset activity timer so StandBy clock engages cleanly
+            self.last_activity = time.monotonic()
+        elif not bat.charging and was_charging and self.dock_clock_active:
+            # Lifted off dock — wake immediately into normal remote UI
+            self.dock_clock_active = False
+            self.hw.set_brightness(self.config.hardware.manual_brightness)
+            changed = True
         if changed:
             self._notify_ui()
 
     def _on_ambient_light(self, suggested_pwm: int) -> None:
-        if self.config.hardware.auto_brightness and not self.hw.asleep:
+        if self.config.hardware.auto_brightness and not self.hw.asleep and not self.dock_clock_active:
             self.hw.set_brightness(suggested_pwm)
 
     # --- Physical 13-Button Mapping (Matches Emulator) ---
@@ -736,6 +770,7 @@ class RemoteCore:
             "wallpaper": self.wallpaper.data,
             "batteryPct": self.battery.soc_pct,
             "batteryCharging": self.battery.charging,
+            "dockClockActive": self.dock_clock_active,
             "batteryVoltageMv": self.battery.voltage_mv,
             "batteryMa": self.battery.avg_ma,
             "batteryTempC": self.battery.temp_c,
@@ -799,6 +834,10 @@ def build_qt_bridge(core: RemoteCore):
         @pyqtProperty("QVariantMap", notify=stateChanged)
         def state(self):
             return self._cached_state
+
+        @pyqtSlot()
+        def wake(self) -> None:
+            self._core.wake()
 
         @pyqtSlot(str)
         def haptic(self, effect: str) -> None:

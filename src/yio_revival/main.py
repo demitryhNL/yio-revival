@@ -44,13 +44,13 @@ def main(argv: list[str] | None = None) -> int:
     if not os.environ.get("DISPLAY") and not os.environ.get("WAYLAND_DISPLAY"):
         touch_spec = f"{cfg.hardware.touch_device}:{cfg.hardware.touch_params}"
         os.environ.setdefault("QT_QPA_PLATFORM", "linuxfb:fb=/dev/fb0")
+        os.environ.setdefault("QT_QUICK_BACKEND", "software")
+        os.environ.setdefault("QSG_RENDER_LOOP", "basic")
         os.environ.setdefault("QT_QPA_FB_DISABLE_INPUT", "1")
         os.environ.setdefault("QT_QPA_GENERIC_PLUGINS", f"evdevtouch:{touch_spec}")
         os.environ.setdefault("QT_QPA_EVDEV_TOUCHSCREEN_PARAMETERS", touch_spec)
 
-    os.environ.setdefault("QT_QUICK_CONTROLS_STYLE", "Material")
-    os.environ.setdefault("QT_QUICK_CONTROLS_MATERIAL_THEME", "Dark")
-    os.environ.setdefault("QT_QUICK_CONTROLS_MATERIAL_ACCENT", "#38bdf8")
+    os.environ.setdefault("QT_QUICK_CONTROLS_STYLE", "Default")
 
     from PyQt5.QtCore import QUrl
     from PyQt5.QtGui import QGuiApplication

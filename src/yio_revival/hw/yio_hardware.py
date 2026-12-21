@@ -453,10 +453,11 @@ class YioPiHardware(BaseHardware):
         while True:
             try:
                 if self._has_apds:
-                    pdata = self.bus.read_reg8(ADDR_APDS9960, 0x9C)
-                    if self.asleep and pdata > 40 and self.on_proximity_wake:
-                        self.on_proximity_wake()
-                    if not self.asleep and tick % 8 == 0 and self.on_ambient_light:
+                    if self.asleep and self.on_proximity_wake:
+                        pdata = self.bus.read_reg8(ADDR_APDS9960, 0x9C)
+                        if pdata > 40:
+                            self.on_proximity_wake()
+                    elif not self.asleep and tick % 8 == 0 and self.on_ambient_light:
                         clear_lux = self.bus.read_reg16_le(ADDR_APDS9960, 0x94)
                         # Map raw clear channel (~0..800) to comfortable 25..100% PWM with smoothing
                         target = max(25.0, min(100.0, 25.0 + (min(clear_lux, 800) / 800.0) * 75.0))
@@ -468,7 +469,7 @@ class YioPiHardware(BaseHardware):
                         if self._last_hw_brightness is None or abs(pct - self._last_hw_brightness) >= 3:
                             self.on_ambient_light(pct)
 
-                if tick % 120 == 0:
+                if tick % 20 == 0:
                     bat = self._read_battery()
                     if bat and self.on_battery:
                         self.on_battery(bat)

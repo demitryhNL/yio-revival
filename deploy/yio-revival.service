@@ -13,9 +13,7 @@ Environment=QSG_RENDER_LOOP=basic
 Environment=QT_QPA_FB_DISABLE_INPUT=1
 Environment=QT_QPA_GENERIC_PLUGINS=evdevtouch:/dev/input/event0:rotate=90:invertx
 Environment=QT_QPA_EVDEV_TOUCHSCREEN_PARAMETERS=/dev/input/event0:rotate=90:invertx
-Environment=QT_QUICK_CONTROLS_STYLE=Material
-Environment=QT_QUICK_CONTROLS_MATERIAL_THEME=Dark
-Environment=QT_QUICK_CONTROLS_MATERIAL_ACCENT=#38bdf8
+Environment=QT_QUICK_CONTROLS_STYLE=Default
 ExecStart=/opt/yio/revival/.venv/bin/yio-revival
 Restart=on-failure
 RestartSec=3

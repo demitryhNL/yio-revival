@@ -12,14 +12,50 @@ Window {
     title: "YIO Remote v1"
 
     property int currentTab: 0 // 0=Lights, 1=TV, 2=Apps, 3=Setup
+    // Single cached snapshot from Python (avoids 78x PyQt5 dict->QVariantMap copies per signal)
+    property var ui: bridge.state || ({})
+    property var cachedRooms: []
+    property var cachedTvApps: []
+    property var cachedLocalApps: []
+    property var cachedVisibleApps: []
+    property var cachedCities: ["Doetinchem", "Ede", "Silvolde"]
+    property string _sigRooms: ""
+    property string _sigTvApps: ""
+    property string _sigLocalApps: ""
+    property string _sigVisibleApps: ""
+    property string _sigCities: ""
+
+    function syncCachedLists() {
+        var st = root.ui || ({})
+        var r = st.rooms || [], rs = JSON.stringify(r)
+        if (rs !== _sigRooms) { _sigRooms = rs; cachedRooms = r }
+        var t = st.tvApps || [], ts = JSON.stringify(t)
+        if (ts !== _sigTvApps) { _sigTvApps = ts; cachedTvApps = t }
+        var la = st.localApps || [], las = JSON.stringify(la)
+        if (las !== _sigLocalApps) { _sigLocalApps = las; cachedLocalApps = la }
+        var va = st.visibleLocalApps || [], vas = JSON.stringify(va)
+        if (vas !== _sigVisibleApps) { _sigVisibleApps = vas; cachedVisibleApps = va }
+        var wc = st.weatherCities || ["Doetinchem", "Ede", "Silvolde"], wcs = JSON.stringify(wc)
+        if (wcs !== _sigCities) { _sigCities = wcs; cachedCities = wc }
+    }
+
+    Connections {
+        target: bridge
+        function onStateChanged() {
+            root.ui = bridge.state || ({})
+            root.syncCachedLists()
+        }
+    }
+
     Component.onCompleted: {
-        if (bridge.state && bridge.state.settings && bridge.state.settings.defaultTab !== undefined) {
-            root.currentTab = bridge.state.settings.defaultTab
+        root.syncCachedLists()
+        if (root.ui && root.ui.settings && root.ui.settings.defaultTab !== undefined) {
+            root.currentTab = root.ui.settings.defaultTab
         }
     }
     property string settingsSection: "network" // network | display | buttons | style | system
     property bool editAppsMode: false
-    property var cfg: bridge.state.settings || ({})
+    property var cfg: root.ui.settings || ({})
     property color accentColor: (cfg && cfg.accentHex) ? cfg.accentHex : "#38bdf8"
     function hexAlpha(hex, a) {
         var h = String(hex || "#38bdf8").replace("#", "")
@@ -108,25 +144,25 @@ Window {
 
                 Rectangle {
                     width: 10; height: 10; radius: 5
-                    color: bridge.state.hueConnected ? "#34d399" : "#ef4444"
+                    color: root.ui.hueConnected ? "#34d399" : "#ef4444"
                 }
                 Text { text: "Hue"; color: "#9aa3b2"; font.pixelSize: 13 }
 
                 Rectangle {
                     Layout.leftMargin: 8
                     width: 10; height: 10; radius: 5
-                    color: bridge.state.tvConnected ? "#38bdf8" : "#64748b"
+                    color: root.ui.tvConnected ? "#38bdf8" : "#64748b"
                 }
                 Text { text: "TV"; color: "#9aa3b2"; font.pixelSize: 13 }
 
                 MaterialIcon {
                     Layout.leftMargin: 12
-                    visible: bridge.state.batteryCharging
+                    visible: root.ui.batteryCharging
                     name: "bolt"; size: 16; color: "#facc15"
                 }
                 Text {
-                    text: bridge.state.batteryPct + "%"
-                    color: bridge.state.batteryPct <= 15 ? "#f87171" : "#eef1f6"
+                    text: root.ui.batteryPct + "%"
+                    color: root.ui.batteryPct <= 15 ? "#f87171" : "#eef1f6"
                     font.pixelSize: 15
                     font.weight: Font.Medium
                 }
@@ -154,18 +190,16 @@ Window {
                 anchors.fill: parent
                 visible: root.currentTab === 0
 
-                // Fallback scenic gradient behind daily cloud wallpaper
+                // Solid dark fallback behind daily cloud wallpaper (hidden once photo loads)
                 Rectangle {
                     anchors.fill: parent
-                    gradient: Gradient {
-                        GradientStop { position: 0.0; color: "#15233b" }
-                        GradientStop { position: 0.55; color: "#1b1d33" }
-                        GradientStop { position: 1.0; color: "#0e1015" }
-                    }
+                    color: "#111827"
+                    visible: !homeWallpaperImg.visible
                 }
 
                 // Daily cloud wallpaper downloaded & cached locally per day
                 Image {
+                    id: homeWallpaperImg
                     anchors.fill: parent
                     fillMode: Image.PreserveAspectCrop
                     sourceSize.width: 480
@@ -173,18 +207,15 @@ Window {
                     asynchronous: true
                     cache: true
                     smooth: false
-                    visible: (root.cfg.dailyWallpaper !== false) && bridge.state.wallpaper && (bridge.state.wallpaper.localPath || "").length > 0
-                    source: (bridge.state.wallpaper && bridge.state.wallpaper.localPath) ? ("file://" + bridge.state.wallpaper.localPath) : ""
+                    visible: (root.cfg.dailyWallpaper !== false) && root.ui.wallpaper && (root.ui.wallpaper.localPath || "").length > 0
+                    source: (root.ui.wallpaper && root.ui.wallpaper.localPath) ? ("file://" + root.ui.wallpaper.localPath) : ""
                 }
 
-                // Dark glass readability scrim
+                // Lightweight flat readability tint (much faster than multi-stop Gradient on Pi Zero W)
                 Rectangle {
                     anchors.fill: parent
-                    gradient: Gradient {
-                        GradientStop { position: 0.0; color: "#550b0e14" }
-                        GradientStop { position: 0.45; color: "#770e1118" }
-                        GradientStop { position: 1.0; color: "#ee0e1015" }
-                    }
+                    color: "#660b0e14"
+                    visible: homeWallpaperImg.visible
                 }
 
                 ColumnLayout {
@@ -206,7 +237,7 @@ Window {
                                 anchors.leftMargin: 12; anchors.rightMargin: 10
                                 MaterialIcon { name: "cloud"; size: 16; color: "#cbd5e1" }
                                 Text {
-                                    text: ((bridge.state.wallpaper && bridge.state.wallpaper.title) || "Daily Cloud Photo")
+                                    text: ((root.ui.wallpaper && root.ui.wallpaper.title) || "Daily Cloud Photo")
                                     color: "#e2e8f0"
                                     font.pixelSize: 12
                                     elide: Text.ElideRight
@@ -221,7 +252,7 @@ Window {
                             MouseArea {
                                 anchors.fill: parent
                                 onClicked: {
-                                    var cur = (bridge.state.wallpaper && bridge.state.wallpaper.dayOffset) || 0
+                                    var cur = (root.ui.wallpaper && root.ui.wallpaper.dayOffset) || 0
                                     bridge.refreshWallpaper((cur + 1) % 7)
                                 }
                             }
@@ -260,7 +291,7 @@ Window {
                                     Text {
                                         id: homeWeatherTxt
                                         anchors.verticalCenter: parent.verticalCenter
-                                        property var w: bridge.state.weather || ({})
+                                        property var w: root.ui.weather || ({})
                                         property int tC: w.tempC !== undefined ? w.tempC : 18
                                         property string tStr: (root.cfg.tempUnit === "F") ? (Math.round(tC * 9 / 5 + 32) + "°F") : (tC + "°C")
                                         text: tStr + " • " + (root.cfg.weatherCity || "Doetinchem")
@@ -280,9 +311,9 @@ Window {
                         Layout.fillWidth: true
                         Layout.preferredHeight: 112
                         radius: 22
-                        color: "#cc161b26"
-                        border.color: (bridge.state.media && bridge.state.media.accentHex) ? bridge.state.media.accentHex : root.accentColor
-                        visible: bridge.state.media && bridge.state.media.active === true
+                        color: "#181c26"
+                        border.color: (root.ui.media && root.ui.media.accentHex) ? root.ui.media.accentHex : root.accentColor
+                        visible: root.ui.media && root.ui.media.active === true
 
                         ColumnLayout {
                             anchors.fill: parent
@@ -293,10 +324,10 @@ Window {
                                 spacing: 10
                                 Rectangle {
                                     width: 40; height: 40; radius: 12
-                                    color: (bridge.state.media && bridge.state.media.accentHex) ? bridge.state.media.accentHex : "#ef4444"
+                                    color: (root.ui.media && root.ui.media.accentHex) ? root.ui.media.accentHex : "#ef4444"
                                     MaterialIcon {
                                         anchors.centerIn: parent
-                                        name: (bridge.state.media && bridge.state.media.kind === "heos") ? "music" : "tv"
+                                        name: (root.ui.media && root.ui.media.kind === "heos") ? "music" : "tv"
                                         size: 24; color: "#ffffff"
                                     }
                                 }
@@ -304,7 +335,7 @@ Window {
                                     Layout.fillWidth: true
                                     spacing: 1
                                     Text {
-                                        text: (bridge.state.media && bridge.state.media.title) || ""
+                                        text: (root.ui.media && root.ui.media.title) || ""
                                         color: "#ffffff"
                                         font.pixelSize: 15
                                         font.weight: Font.Bold
@@ -312,7 +343,7 @@ Window {
                                         Layout.fillWidth: true
                                     }
                                     Text {
-                                        text: (bridge.state.media && bridge.state.media.subtitle) || ""
+                                        text: (root.ui.media && root.ui.media.subtitle) || ""
                                         color: "#cbd5e1"
                                         font.pixelSize: 12
                                         elide: Text.ElideRight
@@ -331,7 +362,7 @@ Window {
                                 Repeater {
                                     model: [
                                         { act: "prev",       ico: "skip_previous" },
-                                        { act: "play_pause", ico: (bridge.state.media && bridge.state.media.playing) ? "pause" : "play" },
+                                        { act: "play_pause", ico: (root.ui.media && root.ui.media.playing) ? "pause" : "play" },
                                         { act: "next",       ico: "skip_next" },
                                         { act: "vol_down",   ico: "volume_down" },
                                         { act: "vol_up",     ico: "volume_up" }
@@ -364,6 +395,7 @@ Window {
             // -----------------------------------------------------------------
             Flickable {
                 anchors.fill: parent
+                boundsBehavior: Flickable.StopAtBounds
                 anchors.margins: 16
                 visible: root.currentTab === 1
                 contentWidth: width
@@ -399,7 +431,7 @@ Window {
                         radius: 22
                         color: "#1a1d25"
                         border.color: "#2b303d"
-                        visible: (bridge.state.rooms || []).length === 0
+                        visible: (root.ui.rooms || []).length === 0
 
                         ColumnLayout {
                             anchors.centerIn: parent
@@ -426,7 +458,7 @@ Window {
                         rowSpacing: 12
 
                         Repeater {
-                            model: bridge.state.rooms || []
+                            model: root.cachedRooms
 
                             delegate: Rectangle {
                                 id: pill
@@ -596,6 +628,7 @@ Window {
             // -----------------------------------------------------------------
             Flickable {
                 anchors.fill: parent
+                boundsBehavior: Flickable.StopAtBounds
                 anchors.margins: 16
                 visible: root.currentTab === 2
                 contentWidth: width
@@ -623,10 +656,10 @@ Window {
                                 Layout.fillWidth: true
                                 ColumnLayout {
                                     spacing: 2
-                                    Text { text: bridge.state.tvName || "Android TV"; color: "#ffffff"; font.pixelSize: 18; font.weight: Font.DemiBold }
+                                    Text { text: root.ui.tvName || "Android TV"; color: "#ffffff"; font.pixelSize: 18; font.weight: Font.DemiBold }
                                     Text {
-                                        text: bridge.state.tvPowerOn ? ("On • " + bridge.state.tvCurrentApp) : "Standby"
-                                        color: bridge.state.tvPowerOn ? "#38bdf8" : "#8891a2"
+                                        text: root.ui.tvPowerOn ? ("On • " + root.ui.tvCurrentApp) : "Standby"
+                                        color: root.ui.tvPowerOn ? "#38bdf8" : "#8891a2"
                                         font.pixelSize: 14
                                     }
                                 }
@@ -648,7 +681,7 @@ Window {
                                 spacing: 10
                                 Rectangle {
                                     width: 48; height: 40; radius: 12; color: "#2b3140"
-                                    MaterialIcon { anchors.centerIn: parent; name: bridge.state.tvMuted ? "volume_off" : "volume_up"; size: 22; color: "#ffffff" }
+                                    MaterialIcon { anchors.centerIn: parent; name: root.ui.tvMuted ? "volume_off" : "volume_up"; size: 22; color: "#ffffff" }
                                     MouseArea { anchors.fill: parent; onClicked: bridge.sendTvKey("MUTE") }
                                 }
                                 Rectangle {
@@ -659,7 +692,7 @@ Window {
                                 Rectangle {
                                     Layout.fillWidth: true; height: 10; radius: 5; color: "#2b3140"
                                     Rectangle {
-                                        width: parent.width * ((bridge.state.tvMuted ? 0 : bridge.state.tvVolume) / 100.0)
+                                        width: parent.width * ((root.ui.tvMuted ? 0 : root.ui.tvVolume) / 100.0)
                                         height: parent.height; radius: 5; color: "#38bdf8"
                                     }
                                 }
@@ -687,7 +720,7 @@ Window {
                         rowSpacing: 12
 
                         Repeater {
-                            model: bridge.state.tvApps || []
+                            model: root.cachedTvApps
                             delegate: Rectangle {
                                 Layout.fillWidth: true
                                 Layout.preferredHeight: 82
@@ -718,6 +751,7 @@ Window {
             // -----------------------------------------------------------------
             Flickable {
                 anchors.fill: parent
+                boundsBehavior: Flickable.StopAtBounds
                 anchors.margins: 16
                 visible: root.currentTab === 3
                 contentWidth: width
@@ -775,7 +809,7 @@ Window {
                         rowSpacing: 12
 
                         Repeater {
-                            model: root.editAppsMode ? (bridge.state.localApps || []) : (bridge.state.visibleLocalApps || [])
+                            model: root.editAppsMode ? root.cachedLocalApps : root.cachedVisibleApps
                             delegate: Rectangle {
                                 Layout.fillWidth: true
                                 Layout.preferredHeight: root.editAppsMode ? 156 : 132
@@ -895,6 +929,7 @@ Window {
             // -----------------------------------------------------------------
             Flickable {
                 anchors.fill: parent
+                boundsBehavior: Flickable.StopAtBounds
                 anchors.margins: 16
                 visible: root.currentTab === 4
                 contentWidth: width
@@ -958,12 +993,12 @@ Window {
                         radius: 16
                         color: "#1b2838"
                         border.color: root.accentColor
-                        visible: (bridge.state.statusMessage || "").length > 0
+                        visible: (root.ui.statusMessage || "").length > 0
                         Text {
                             id: statusText
                             anchors.fill: parent
                             anchors.margins: 10
-                            text: bridge.state.statusMessage || ""
+                            text: root.ui.statusMessage || ""
                             color: "#e0f2fe"
                             font.pixelSize: 13
                             wrapMode: Text.WordWrap
@@ -996,10 +1031,10 @@ Window {
                                         spacing: 2
                                         Text { text: "Wi-Fi Network"; color: "#ffffff"; font.pixelSize: 16; font.weight: Font.DemiBold }
                                         Text {
-                                            text: (bridge.state.wifi && bridge.state.wifi.connected && bridge.state.wifi.ssid)
-                                                  ? (bridge.state.wifi.ssid + " • " + bridge.state.wifi.signal + "% • " + ((bridge.state.sysInfo && bridge.state.sysInfo.ipAddr) || ""))
+                                            text: (root.ui.wifi && root.ui.wifi.connected && root.ui.wifi.ssid)
+                                                  ? (root.ui.wifi.ssid + " • " + root.ui.wifi.signal + "% • " + ((root.ui.sysInfo && root.ui.sysInfo.ipAddr) || ""))
                                                   : "Not connected"
-                                            color: (bridge.state.wifi && bridge.state.wifi.connected) ? "#34d399" : "#f59e0b"
+                                            color: (root.ui.wifi && root.ui.wifi.connected) ? "#34d399" : "#f59e0b"
                                             font.pixelSize: 13
                                             elide: Text.ElideRight
                                             Layout.maximumWidth: 270
@@ -1017,7 +1052,7 @@ Window {
                                     }
                                 }
                                 Text {
-                                    text: "OTA SSH: ssh pi@" + ((bridge.state.sysInfo && bridge.state.sysInfo.hostname) || "yio") + ".local"
+                                    text: "OTA SSH: ssh pi@" + ((root.ui.sysInfo && root.ui.sysInfo.hostname) || "yio") + ".local"
                                     color: "#8891a2"
                                     font.pixelSize: 12
                                 }
@@ -1041,7 +1076,7 @@ Window {
                                     id: hueIpField
                                     Layout.fillWidth: true
                                     placeholderText: "Bridge IP (e.g. 192.168.1.42)"
-                                    text: bridge.state.hueBridgeIp || ""
+                                    text: root.ui.hueBridgeIp || ""
                                     color: "#ffffff"
                                     background: Rectangle { radius: 12; color: "#12151c"; border.color: "#2e3545" }
                                 }
@@ -1056,7 +1091,7 @@ Window {
                                     Layout.fillWidth: true
                                     spacing: 6
                                     Repeater {
-                                        model: bridge.state.rooms || []
+                                        model: root.cachedRooms
                                         delegate: Rectangle {
                                             Layout.fillWidth: true
                                             Layout.preferredHeight: 32
@@ -1101,7 +1136,7 @@ Window {
                                     id: tvIpField
                                     Layout.fillWidth: true
                                     placeholderText: "TV IP (e.g. 192.168.1.88)"
-                                    text: bridge.state.tvHost || ""
+                                    text: root.ui.tvHost || ""
                                     color: "#ffffff"
                                     background: Rectangle { radius: 12; color: "#12151c"; border.color: "#2e3545" }
                                 }
@@ -1139,7 +1174,7 @@ Window {
                                     id: heosIpField
                                     Layout.fillWidth: true
                                     placeholderText: "HEOS IP (e.g. 192.168.1.95)"
-                                    text: (bridge.state.heos && bridge.state.heos.host) || ""
+                                    text: (root.ui.heos && root.ui.heos.host) || ""
                                     color: "#ffffff"
                                     background: Rectangle { radius: 12; color: "#12151c"; border.color: "#2e3545" }
                                 }
@@ -1525,7 +1560,7 @@ Window {
                                     columnSpacing: 8
                                     rowSpacing: 8
                                     Repeater {
-                                        model: bridge.state.weatherCities || ["Doetinchem", "Ede", "Silvolde"]
+                                        model: root.cachedCities
                                         delegate: Rectangle {
                                             Layout.fillWidth: true; Layout.preferredHeight: 34; radius: 10
                                             property bool active: (root.cfg.weatherCity || "Doetinchem") === modelData
@@ -1570,12 +1605,12 @@ Window {
                                     }
                                 }
                                 Text {
-                                    text: "BQ27441: " + bridge.state.batteryPct + "% • " + bridge.state.batteryVoltageMv + " mV • " + bridge.state.batteryMa + " mA • SoH " + bridge.state.batterySohPct + "%"
+                                    text: "BQ27441: " + root.ui.batteryPct + "% • " + root.ui.batteryVoltageMv + " mV • " + root.ui.batteryMa + " mA • SoH " + root.ui.batterySohPct + "%"
                                     color: "#94a3b8"
                                     font.pixelSize: 12
                                 }
                                 Text {
-                                    text: "Pi Zero W: " + ((bridge.state.sysInfo && bridge.state.sysInfo.ipAddr) || "127.0.0.1") + " • " + (bridge.state.isMockHw ? "Desktop Mock" : "YIO PCB")
+                                    text: "Pi Zero W: " + ((root.ui.sysInfo && root.ui.sysInfo.ipAddr) || "127.0.0.1") + " • " + (root.ui.isMockHw ? "Desktop Mock" : "YIO PCB")
                                     color: "#8891a2"
                                     font.pixelSize: 12
                                 }
@@ -1840,7 +1875,7 @@ Window {
                     }
 
                     Text {
-                        text: (bridge.state.wifi && bridge.state.wifi.scanning)
+                        text: (root.ui.wifi && root.ui.wifi.scanning)
                               ? "Scanning nearby 2.4 GHz networks..."
                               : "Tap a network to connect (Pi Zero W supports 2.4 GHz Wi-Fi)."
                         color: "#8891a2"
@@ -1854,7 +1889,7 @@ Window {
                         Layout.fillHeight: true
                         clip: true
                         spacing: 8
-                        model: (bridge.state.wifi && bridge.state.wifi.networks) || []
+                        model: (root.ui.wifi && root.ui.wifi.networks) || []
                         delegate: Rectangle {
                             width: ListView.view.width
                             height: 62
@@ -2015,6 +2050,108 @@ Window {
                     }
                 }
             }
+        }
+    }
+
+    // =========================================================================
+    // DOCK STANDBY CLOCK OVERLAY (Pure black + anti-burn-in pixel shift)
+    // =========================================================================
+    Rectangle {
+        id: dockClockOverlay
+        anchors.fill: parent
+        color: "#000000"
+        z: 85
+        visible: root.ui.dockClockActive === true
+
+        // 9 well-spaced anchor offsets across 480x800 to prevent LCD/burn-in persistence
+        property int shiftStep: 0
+        readonly property var shiftOffsets: [
+            { dx:   0, dy: -150 },
+            { dx: -48, dy:  -60 },
+            { dx:  48, dy:   60 },
+            { dx:   0, dy:  150 },
+            { dx: -48, dy:  110 },
+            { dx:  48, dy: -110 },
+            { dx: -36, dy:    0 },
+            { dx:  36, dy:    0 },
+            { dx:   0, dy:  -30 }
+        ]
+
+        Timer {
+            interval: 60000
+            running: dockClockOverlay.visible
+            repeat: true
+            onTriggered: {
+                dockClockOverlay.shiftStep = (dockClockOverlay.shiftStep + 1) % dockClockOverlay.shiftOffsets.length
+            }
+        }
+
+        Column {
+            spacing: 10
+            anchors.horizontalCenter: parent.horizontalCenter
+            anchors.verticalCenter: parent.verticalCenter
+            anchors.horizontalCenterOffset: dockClockOverlay.shiftOffsets[dockClockOverlay.shiftStep].dx
+            anchors.verticalCenterOffset: dockClockOverlay.shiftOffsets[dockClockOverlay.shiftStep].dy
+
+            Text {
+                anchors.horizontalCenter: parent.horizontalCenter
+                text: root.clockText
+                color: "#f1f5f9"
+                font.pixelSize: 82
+                font.weight: Font.Bold
+            }
+            Text {
+                anchors.horizontalCenter: parent.horizontalCenter
+                text: root.dateText
+                color: "#94a3b8"
+                font.pixelSize: 20
+                font.weight: Font.Medium
+            }
+            Row {
+                anchors.horizontalCenter: parent.horizontalCenter
+                spacing: 8
+                MaterialIcon {
+                    anchors.verticalCenter: parent.verticalCenter
+                    name: (root.ui.weather && root.ui.weather.icon) || "partly_cloudy"
+                    size: 22; color: "#fde68a"
+                }
+                Text {
+                    anchors.verticalCenter: parent.verticalCenter
+                    property var w: root.ui.weather || ({})
+                    property int tC: w.tempC !== undefined ? w.tempC : 18
+                    property string tStr: (root.cfg.tempUnit === "F") ? (Math.round(tC * 9 / 5 + 32) + "°F") : (tC + "°C")
+                    text: tStr + " • " + (root.cfg.weatherCity || "Doetinchem")
+                    color: "#cbd5e1"
+                    font.pixelSize: 16
+                }
+            }
+            Rectangle {
+                anchors.horizontalCenter: parent.horizontalCenter
+                radius: 14
+                color: "#111c17"
+                border.color: "#1f4d38"
+                implicitWidth: dockBatRow.implicitWidth + 24
+                implicitHeight: 30
+                Row {
+                    id: dockBatRow
+                    anchors.centerIn: parent
+                    spacing: 6
+                    MaterialIcon { anchors.verticalCenter: parent.verticalCenter; name: "bolt"; size: 16; color: "#34d399" }
+                    Text {
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: "Charging " + (root.ui.batteryPct || 0) + "%"
+                        color: "#34d399"
+                        font.pixelSize: 13
+                        font.weight: Font.DemiBold
+                    }
+                }
+            }
+        }
+
+        // Tap anywhere to immediately dismiss Dock StandBy Clock
+        MouseArea {
+            anchors.fill: parent
+            onClicked: bridge.wake()
         }
     }
 

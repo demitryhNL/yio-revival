@@ -17,14 +17,20 @@ FALLBACK = {
 qml_js = ".pragma library\n" + \
     "var PATHS = " + json.dumps(icons, separators=(",", ":")) + ";\n" + \
     "var EMOJI = " + json.dumps(FALLBACK, ensure_ascii=False, separators=(",", ":")) + ";\n" + \
-"""function svgUri(name, color) {
+"""var _URI_CACHE = {};
+function svgUri(name, color) {
     var k = EMOJI[name] || (PATHS[name] ? name : "apps");
+    var r = Math.round(color.r * 255), g = Math.round(color.g * 255), b = Math.round(color.b * 255);
+    var a = Math.round(color.a * 100) / 100;
+    var ck = k + "|" + r + "," + g + "," + b + "," + a;
+    if (_URI_CACHE[ck]) return _URI_CACHE[ck];
     var d = PATHS[k] || PATHS["apps"];
-    var rgb = "rgb(" + Math.round(color.r * 255) + "," + Math.round(color.g * 255) + "," + Math.round(color.b * 255) + ")";
-    return "data:image/svg+xml;utf8," + encodeURIComponent(
-        "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 -960 960 960' fill='" + rgb +
-        "' fill-opacity='" + color.a + "'><path d='" + d + "'/></svg>"
+    var uri = "data:image/svg+xml;utf8," + encodeURIComponent(
+        "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 -960 960 960' fill='rgb(" +
+        r + "," + g + "," + b + ")' fill-opacity='" + a + "'><path d='" + d + "'/></svg>"
     );
+    _URI_CACHE[ck] = uri;
+    return uri;
 }
 """
 
