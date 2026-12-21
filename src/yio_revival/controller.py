@@ -203,8 +203,10 @@ class RemoteCore:
                     self._notify_ui()
 
     def _on_battery_update(self, bat: BatteryState) -> None:
+        changed = (bat.soc_pct != self.battery.soc_pct) or (bat.charging != self.battery.charging)
         self.battery = bat
-        self._notify_ui()
+        if changed:
+            self._notify_ui()
 
     def _on_ambient_light(self, suggested_pwm: int) -> None:
         if self.config.hardware.auto_brightness and not self.hw.asleep:
@@ -787,11 +789,16 @@ def build_qt_bridge(core: RemoteCore):
         def __init__(self, backend: RemoteCore) -> None:
             super().__init__()
             self._core = backend
-            self._core.set_ui_callback(self.stateChanged.emit)
+            self._cached_state = self._core.snapshot()
+            self._core.set_ui_callback(self._on_backend_changed)
+
+        def _on_backend_changed(self) -> None:
+            self._cached_state = self._core.snapshot()
+            self.stateChanged.emit()
 
         @pyqtProperty("QVariantMap", notify=stateChanged)
         def state(self):
-            return self._core.snapshot()
+            return self._cached_state
 
         @pyqtSlot(str)
         def haptic(self, effect: str) -> None:

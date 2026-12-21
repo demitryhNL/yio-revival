@@ -468,7 +468,7 @@ class YioPiHardware(BaseHardware):
                         if self._last_hw_brightness is None or abs(pct - self._last_hw_brightness) >= 3:
                             self.on_ambient_light(pct)
 
-                if tick % 20 == 0:
+                if tick % 120 == 0:
                     bat = self._read_battery()
                     if bat and self.on_battery:
                         self.on_battery(bat)

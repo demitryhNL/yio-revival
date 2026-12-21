@@ -168,6 +168,11 @@ Window {
                 Image {
                     anchors.fill: parent
                     fillMode: Image.PreserveAspectCrop
+                    sourceSize.width: 480
+                    sourceSize.height: 800
+                    asynchronous: true
+                    cache: true
+                    smooth: false
                     visible: (root.cfg.dailyWallpaper !== false) && bridge.state.wallpaper && (bridge.state.wallpaper.localPath || "").length > 0
                     source: (bridge.state.wallpaper && bridge.state.wallpaper.localPath) ? ("file://" + bridge.state.wallpaper.localPath) : ""
                 }
