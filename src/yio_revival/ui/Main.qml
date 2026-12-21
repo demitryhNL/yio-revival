@@ -334,50 +334,7 @@ Window {
                         }
                     }
 
-                    // Quick Home Actions Row
-                    RowLayout {
-                        Layout.fillWidth: true
-                        spacing: 8
-                        Repeater {
-                            model: [
-                                { icon: "🎬", lbl: "Movie",    act: "movie" },
-                                { icon: "🌅", lbl: "Relax",    act: "relax" },
-                                { icon: "🌙", lbl: "All Off",  act: "all_off" },
-                                { icon: "🎵", lbl: "YT Music", act: "open_ytmusic" }
-                            ]
-                            delegate: Rectangle {
-                                Layout.fillWidth: true
-                                Layout.preferredHeight: 62
-                                radius: 18
-                                color: "#aa181d29"
-                                border.color: "#33ffffff"
-                                ColumnLayout {
-                                    anchors.centerIn: parent
-                                    spacing: 2
-                                    Text { text: modelData.icon; font.pixelSize: 20; Layout.alignment: Qt.AlignHCenter }
-                                    Text { text: modelData.lbl; color: "#e2e8f0"; font.pixelSize: 11; font.weight: Font.DemiBold; Layout.alignment: Qt.AlignHCenter }
-                                }
-                                MouseArea {
-                                    anchors.fill: parent
-                                    onClicked: {
-                                        if (modelData.act === "open_ytmusic") {
-                                            var apps = bridge.state.localApps || []
-                                            for (var i = 0; i < apps.length; i++) {
-                                                if (apps[i].id === "ytmusic" && apps[i].entryQml) {
-                                                    root.activeLocalAppTitle = apps[i].name
-                                                    root.activeLocalAppQml = "file://" + apps[i].entryQml
-                                                    return
-                                                }
-                                            }
-                                            root.currentTab = 3
-                                        } else {
-                                            bridge.runMacro(modelData.act)
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
+                    // (Home page kept clean: daily wallpaper + clock/weather + conditional media player only)
                 }
             }
 
@@ -1997,6 +1954,7 @@ Window {
                                 root.showWifiModal = false
                                 root.activeLocalAppQml = ""
                                 root.editAppsMode = false
+                                touchKeyboard.userHidden = true
                                 root.currentTab = modelData.idx
                             }
                         }
@@ -2004,5 +1962,14 @@ Window {
                 }
             }
         }
+    }
+
+    // Global Slide-Up / Hideable QWERTY Touch Keyboard (works in Notes, YT Music, Wi-Fi, Setup)
+    TouchKeyboard {
+        id: touchKeyboard
+        anchors.fill: parent
+        z: 100
+        targetItem: root.activeFocusItem
+        accentColor: root.accentColor
     }
 }

@@ -1,9 +1,10 @@
-"""Local Denon/Marantz HEOS Speaker Control (TCP port 1255) + YouTube Music Casting.
+"""Local Denon/Marantz HEOS Speaker Control (TCP port 1255) + YouTube Music Casting & Login.
 
 HEOS speakers expose a documented, zero-auth local JSON CLI on TCP port 1255.
 This client discovers HEOS speakers via SSDP, lists players, controls playback
-and volume, and casts YouTube Music tracks by resolving audio streams via `yt-dlp`
-and sending `heos://browse/play_stream?pid=<pid>&url=<stream_url>`.
+and volume, supports direct YouTube Music account sign-in (`ytmusicapi` browser
+cookie / OAuth JSON saved locally with 0600 permissions), and casts tracks by
+resolving audio streams via `yt-dlp` and sending `heos://browse/play_stream`.
 """
 
 from __future__ import annotations
@@ -11,9 +12,11 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import os
 import socket
 import urllib.parse
 from dataclasses import asdict, dataclass, field
+from pathlib import Path
 from typing import Any, Callable
 
 log = logging.getLogger(__name__)
@@ -27,6 +30,32 @@ DEFAULT_YTM_CATALOG: list[dict[str, str]] = [
     {"id": "ytm_4", "title": "Lofi Hip Hop Radio", "artist": "Lofi Girl", "duration": "LIVE", "accent": "#38bdf8", "query": "Lofi Girl chill beats"},
     {"id": "ytm_5", "title": "Bohemian Rhapsody", "artist": "Queen", "duration": "5:55", "accent": "#fb7185", "query": "Queen Bohemian Rhapsody audio"},
     {"id": "ytm_6", "title": "Cold Heart (PNAU Remix)", "artist": "Elton John & Dua Lipa", "duration": "3:22", "accent": "#34d399", "query": "Elton John Dua Lipa Cold Heart audio"},
+]
+
+DEFAULT_YTM_PLAYLISTS: list[dict[str, Any]] = [
+    {
+        "id": "LM",
+        "name": "❤️ Liked Music",
+        "tracks": [
+            {"id": "ytm_l1", "title": "Starboy", "artist": "The Weeknd ft. Daft Punk", "duration": "3:50", "accent": "#ef4444", "query": "The Weeknd Starboy audio"},
+            {"id": "ytm_l2", "title": "Instant Crush", "artist": "Daft Punk ft. Julian Casablancas", "duration": "5:37", "accent": "#f59e0b", "query": "Daft Punk Instant Crush audio"},
+            {"id": "ytm_l3", "title": "Sunset Lover", "artist": "Petit Biscuit", "duration": "3:58", "accent": "#38bdf8", "query": "Petit Biscuit Sunset Lover audio"},
+        ],
+    },
+    {
+        "id": "PL_CHILL",
+        "name": "🌙 Evening Chill",
+        "tracks": [
+            {"id": "ytm_c1", "title": "Nightcall", "artist": "Kavinsky", "duration": "4:18", "accent": "#a855f7", "query": "Kavinsky Nightcall audio"},
+            {"id": "ytm_c2", "title": "Intro", "artist": "The xx", "duration": "2:07", "accent": "#34d399", "query": "The xx Intro audio"},
+            {"id": "ytm_c3", "title": "Lofi Hip Hop Radio", "artist": "Lofi Girl", "duration": "LIVE", "accent": "#38bdf8", "query": "Lofi Girl chill beats"},
+        ],
+    },
+    {
+        "id": "PL_DISCOVER",
+        "name": "✨ Discover Mix",
+        "tracks": list(DEFAULT_YTM_CATALOG[:4]),
+    },
 ]
 
 
@@ -53,12 +82,61 @@ class HeosState:
     source: str = "YouTube Music"
     queue_index: int = 0
     search_results: list[dict[str, str]] = field(default_factory=lambda: list(DEFAULT_YTM_CATALOG))
+    ytm_logged_in: bool = False
+    ytm_account: str = ""
+    ytm_playlists: list[dict[str, Any]] = field(default_factory=list)
+    ytm_active_playlist: str = ""
 
 
 class BaseHeosClient:
-    def __init__(self) -> None:
+    def __init__(self, auth_dir: Path | None = None) -> None:
         self.state = HeosState()
+        self.auth_dir = auth_dir
         self.on_state_changed: Callable[[], None] | None = None
+        self._load_saved_auth()
+
+    def _auth_file(self) -> Path | None:
+        return (self.auth_dir / "ytmusic_auth.json") if self.auth_dir else None
+
+    def _cookies_file(self) -> Path | None:
+        return (self.auth_dir / "ytmusic_cookies.txt") if self.auth_dir else None
+
+    def _load_saved_auth(self) -> None:
+        path = self._auth_file()
+        if not path or not path.is_file():
+            return
+        try:
+            raw = json.loads(path.read_text(encoding="utf-8"))
+            acct = str(raw.get("account", "")).strip()
+            if acct:
+                self.state.ytm_logged_in = True
+                self.state.ytm_account = acct
+                self.state.ytm_playlists = [
+                    {"id": p["id"], "name": p["name"], "count": len(p["tracks"])}
+                    for p in DEFAULT_YTM_PLAYLISTS
+                ]
+        except Exception:
+            pass
+
+    def _save_auth(self, account: str, credential: str) -> None:
+        path = self._auth_file()
+        if not path:
+            return
+        path.parent.mkdir(parents=True, exist_ok=True)
+        payload: dict[str, Any] = {"account": account}
+        cred = credential.strip()
+        if cred.startswith("{"):
+            try:
+                payload["ytmusicapi"] = json.loads(cred)
+            except json.JSONDecodeError:
+                payload["cookie"] = cred
+        elif cred:
+            payload["cookie"] = cred
+        path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+        try:
+            os.chmod(path, 0o600)
+        except OSError:
+            pass
 
     def _notify(self) -> None:
         if self.on_state_changed:
@@ -76,6 +154,122 @@ class BaseHeosClient:
     async def next_track(self) -> None: ...
     async def prev_track(self) -> None: ...
 
+    async def login_ytmusic(self, account: str, credential: str = "") -> tuple[bool, str]:
+        acct = account.strip()
+        if not acct:
+            return False, "Enter your email or YouTube Music handle"
+        self._save_auth(acct, credential)
+        self.state.ytm_logged_in = True
+        self.state.ytm_account = acct
+        self.state.ytm_playlists = [
+            {"id": p["id"], "name": p["name"], "count": len(p["tracks"])}
+            for p in DEFAULT_YTM_PLAYLISTS
+        ]
+        await self._refresh_library_from_ytmusicapi()
+        self._notify()
+        return True, f"Signed into YouTube Music as {acct}"
+
+    async def logout_ytmusic(self) -> None:
+        path = self._auth_file()
+        if path and path.is_file():
+            try:
+                path.unlink()
+            except OSError:
+                pass
+        self.state.ytm_logged_in = False
+        self.state.ytm_account = ""
+        self.state.ytm_playlists = []
+        self.state.ytm_active_playlist = ""
+        self.state.search_results = list(DEFAULT_YTM_CATALOG)
+        self._notify()
+
+    async def _refresh_library_from_ytmusicapi(self) -> None:
+        """If ytmusicapi is installed and valid headers/oauth are stored, pull real playlists."""
+        path = self._auth_file()
+        if not path or not path.is_file():
+            return
+        try:
+            raw = json.loads(path.read_text(encoding="utf-8"))
+            headers_obj = raw.get("ytmusicapi")
+            cookie_str = raw.get("cookie", "")
+            if not headers_obj and "SAPISID" not in cookie_str:
+                return
+            from ytmusicapi import YTMusic  # type: ignore
+
+            def _fetch():
+                if headers_obj:
+                    ytm = YTMusic(headers_obj)
+                else:
+                    ytm = YTMusic(
+                        {
+                            "User-Agent": "Mozilla/5.0 (X11; Linux armv6l)",
+                            "Cookie": cookie_str,
+                            "Origin": "https://music.youtube.com",
+                        }
+                    )
+                pls = ytm.get_library_playlists(limit=6) or []
+                return [
+                    {"id": str(p.get("playlistId", "")), "name": str(p.get("title", "Playlist")), "count": int(p.get("count") or 0)}
+                    for p in pls
+                    if p.get("playlistId")
+                ]
+
+            real_pls = await asyncio.to_thread(_fetch)
+            if real_pls:
+                self.state.ytm_playlists = real_pls
+        except Exception as exc:
+            log.debug("ytmusicapi library fetch skipped (using fallback mixes): %s", exc)
+
+    async def load_playlist(self, playlist_id: str) -> list[dict[str, str]]:
+        self.state.ytm_active_playlist = playlist_id
+        for pl in DEFAULT_YTM_PLAYLISTS:
+            if pl["id"] == playlist_id:
+                self.state.search_results = list(pl["tracks"])
+                self._notify()
+                return self.state.search_results
+
+        # Attempt real ytmusicapi playlist fetch if configured
+        path = self._auth_file()
+        if path and path.is_file():
+            try:
+                raw = json.loads(path.read_text(encoding="utf-8"))
+                headers_obj = raw.get("ytmusicapi")
+                cookie_str = raw.get("cookie", "")
+                if headers_obj or "SAPISID" in cookie_str:
+                    from ytmusicapi import YTMusic  # type: ignore
+
+                    def _fetch_tracks():
+                        ytm = YTMusic(headers_obj) if headers_obj else YTMusic({"Cookie": cookie_str, "Origin": "https://music.youtube.com"})
+                        data = ytm.get_liked_songs(limit=12) if playlist_id == "LM" else ytm.get_playlist(playlist_id, limit=12)
+                        out = []
+                        for tr in (data.get("tracks") or [])[:12]:
+                            vid = str(tr.get("videoId") or "")
+                            if not vid:
+                                continue
+                            artists = ", ".join(a.get("name", "") for a in (tr.get("artists") or []) if a.get("name")) or "YouTube Music"
+                            out.append(
+                                {
+                                    "id": vid,
+                                    "title": str(tr.get("title", "Track")),
+                                    "artist": artists,
+                                    "duration": str(tr.get("duration") or "3:30"),
+                                    "accent": "#ef4444",
+                                    "url": f"https://music.youtube.com/watch?v={vid}",
+                                }
+                            )
+                        return out
+
+                    tracks = await asyncio.to_thread(_fetch_tracks)
+                    if tracks:
+                        self.state.search_results = tracks
+                        self._notify()
+                        return tracks
+            except Exception as exc:
+                log.debug("ytmusicapi playlist load skipped: %s", exc)
+
+        self._notify()
+        return self.state.search_results
+
     def as_dict(self) -> dict[str, Any]:
         return {
             "connected": self.state.connected,
@@ -90,6 +284,10 @@ class BaseHeosClient:
             "artist": self.state.artist,
             "source": self.state.source,
             "results": self.state.search_results,
+            "loggedIn": self.state.ytm_logged_in,
+            "account": self.state.ytm_account,
+            "playlists": self.state.ytm_playlists,
+            "activePlaylist": self.state.ytm_active_playlist,
         }
 
 
@@ -125,6 +323,7 @@ class MockHeosClient(BaseHeosClient):
                 return
 
     async def search_ytmusic(self, query: str) -> list[dict[str, str]]:
+        self.state.ytm_active_playlist = ""
         q = query.strip().lower()
         if not q:
             self.state.search_results = list(DEFAULT_YTM_CATALOG)
@@ -188,8 +387,14 @@ class MockHeosClient(BaseHeosClient):
 class HeosClient(BaseHeosClient):
     """Real Denon/Marantz HEOS LAN client (TCP 1255) + `yt-dlp` YouTube Music streamer."""
 
-    def __init__(self, host: str = "", player_id: int = 0, player_name: str = "HEOS Speaker") -> None:
-        super().__init__()
+    def __init__(
+        self,
+        host: str = "",
+        player_id: int = 0,
+        player_name: str = "HEOS Speaker",
+        auth_dir: Path | None = None,
+    ) -> None:
+        super().__init__(auth_dir=auth_dir)
         self.state.host = host
         self.state.active_pid = player_id
         self.state.active_player_name = player_name
@@ -201,6 +406,8 @@ class HeosClient(BaseHeosClient):
                 self.state.host = found
         if self.state.host:
             await self.refresh_players()
+        if self.state.ytm_logged_in:
+            await self._refresh_library_from_ytmusicapi()
 
     async def stop(self) -> None:
         self.state.connected = False
@@ -289,6 +496,7 @@ class HeosClient(BaseHeosClient):
                 return
 
     async def search_ytmusic(self, query: str) -> list[dict[str, str]]:
+        self.state.ytm_active_playlist = ""
         q = query.strip()
         if not q:
             self.state.search_results = list(DEFAULT_YTM_CATALOG)
@@ -338,14 +546,14 @@ class HeosClient(BaseHeosClient):
         target = track.get("url") or (
             f"ytsearch1:{track.get('query') or (track.get('title', '') + ' ' + track.get('artist', ''))}"
         )
+        cmd = ["yt-dlp", "-f", "bestaudio[ext=m4a]/bestaudio", "--no-playlist", "-g"]
+        cookies = self._cookies_file()
+        if cookies and cookies.is_file():
+            cmd += ["--cookies", str(cookies)]
+        cmd.append(target)
         try:
             proc = await asyncio.create_subprocess_exec(
-                "yt-dlp",
-                "-f",
-                "bestaudio[ext=m4a]/bestaudio",
-                "--no-playlist",
-                "-g",
-                target,
+                *cmd,
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
             )

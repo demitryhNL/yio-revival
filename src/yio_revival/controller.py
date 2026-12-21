@@ -67,12 +67,13 @@ class RemoteCore:
             )
         )
         self.heos: BaseHeosClient = (
-            MockHeosClient()
+            MockHeosClient(auth_dir=config_path.parent)
             if (mock_hue and mock_tv)
             else HeosClient(
                 host=config.heos.host,
                 player_id=config.heos.player_id,
                 player_name=config.heos.player_name,
+                auth_dir=config_path.parent,
             )
         )
 
@@ -550,6 +551,29 @@ class RemoteCore:
 
         self.submit(_task())
 
+    def login_ytmusic(self, account: str, credential: str = "") -> None:
+        async def _task() -> None:
+            _, msg = await self.heos.login_ytmusic(account, credential)
+            self.status_message = msg
+            self._notify_ui()
+
+        self.submit(_task())
+
+    def logout_ytmusic(self) -> None:
+        async def _task() -> None:
+            await self.heos.logout_ytmusic()
+            self.status_message = "Signed out of YouTube Music"
+            self._notify_ui()
+
+        self.submit(_task())
+
+    def load_ytmusic_playlist(self, playlist_id: str) -> None:
+        async def _task() -> None:
+            await self.heos.load_playlist(playlist_id)
+            self._notify_ui()
+
+        self.submit(_task())
+
     def media_action(self, action: str) -> None:
         """Control whichever media source is currently active (HEOS Music or Android TV)."""
         self.touch_activity()
@@ -1004,6 +1028,24 @@ def build_qt_bridge(core: RemoteCore):
             self._core.touch_activity()
             self._core.hw.haptic("bump")
             self._core.cast_ytmusic(track_id)
+
+        @pyqtSlot(str, str)
+        def loginYtMusic(self, account: str, credential: str) -> None:
+            self._core.touch_activity()
+            self._core.hw.haptic("bump")
+            self._core.login_ytmusic(account, credential)
+
+        @pyqtSlot()
+        def logoutYtMusic(self) -> None:
+            self._core.touch_activity()
+            self._core.hw.haptic("click")
+            self._core.logout_ytmusic()
+
+        @pyqtSlot(str)
+        def loadYtPlaylist(self, playlist_id: str) -> None:
+            self._core.touch_activity()
+            self._core.hw.haptic("click")
+            self._core.load_ytmusic_playlist(playlist_id)
 
         @pyqtSlot(int)
         def setHeosVolume(self, level: int) -> None:

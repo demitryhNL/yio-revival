@@ -74,7 +74,7 @@ sudo cp -rn "$SCRIPT_DIR/apps/"* "$APPS_DIR/" 2>/dev/null || true
 echo "[4/6] Creating virtualenv inheriting system PyQt5 + installing androidtvremote2 & yt-dlp..."
 sudo python3 -m venv --system-site-packages "$APP_DIR/.venv"
 sudo "$APP_DIR/.venv/bin/pip" install --no-cache-dir --upgrade pip
-sudo "$APP_DIR/.venv/bin/pip" install --no-cache-dir --extra-index-url https://www.piwheels.org/simple androidtvremote2 yt-dlp
+sudo "$APP_DIR/.venv/bin/pip" install --no-cache-dir --extra-index-url https://www.piwheels.org/simple androidtvremote2 yt-dlp ytmusicapi
 sudo "$APP_DIR/.venv/bin/pip" install --no-deps --no-build-isolation -e "$APP_DIR"
 
 echo "[5/6] Enabling persistent i2c-dev module..."

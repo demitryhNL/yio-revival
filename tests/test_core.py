@@ -250,6 +250,23 @@ class TestRemoteCoreIntegration(unittest.TestCase):
                 time.sleep(0.1)
                 self.assertFalse(core.snapshot()["media"]["active"])
 
+                # YouTube Music login, playlists, and logout
+                core.login_ytmusic("demitry@example.com", "SAPISID=testcookie")
+                time.sleep(0.1)
+                heos_snap = core.snapshot()["heos"]
+                self.assertTrue(heos_snap["loggedIn"])
+                self.assertEqual(heos_snap["account"], "demitry@example.com")
+                self.assertGreaterEqual(len(heos_snap["playlists"]), 3)
+                self.assertTrue((cfg_dir / "ytmusic_auth.json").is_file())
+
+                core.load_ytmusic_playlist("LM")
+                time.sleep(0.1)
+                self.assertEqual(core.snapshot()["heos"]["activePlaylist"], "LM")
+
+                core.logout_ytmusic()
+                time.sleep(0.1)
+                self.assertFalse(core.snapshot()["heos"]["loggedIn"])
+
                 # Hide & reorder apps in Apps menu
                 first_app_id = core.snapshot()["localApps"][0]["id"]
                 second_app_id = core.snapshot()["localApps"][1]["id"]
