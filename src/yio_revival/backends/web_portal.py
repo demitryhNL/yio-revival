@@ -58,6 +58,19 @@ class WebPortalServer:
                 core.update_setting(str(body["section"]), str(body["key"]), body["value"])
             return web.json_response({"ok": True, "state": core.snapshot()})
 
+        async def post_button_map(request):
+            body = await request.json()
+            core.set_button_mapping(
+                str(body.get("button", "")),
+                str(body.get("press_type", "short")),
+                str(body.get("action", "")),
+            )
+            return web.json_response({"ok": True, "state": core.snapshot()})
+
+        async def post_button_reset(_request):
+            core.reset_button_map()
+            return web.json_response({"ok": True, "state": core.snapshot()})
+
         async def post_settings_reset(_request):
             core.reset_settings()
             return web.json_response({"ok": True, "state": core.snapshot()})
@@ -221,6 +234,8 @@ class WebPortalServer:
         app.router.add_get("/api/state", get_state)
         app.router.add_post("/api/settings", post_settings)
         app.router.add_post("/api/settings/reset", post_settings_reset)
+        app.router.add_post("/api/buttons/map", post_button_map)
+        app.router.add_post("/api/buttons/reset", post_button_reset)
         app.router.add_get("/api/config/export", get_config_export)
         app.router.add_post("/api/config/import", post_config_import)
 
@@ -631,6 +646,82 @@ function renderConnections() {
   `;
 }
 
+const PHYSICAL_BUTTONS = [
+  ['DPAD_UP',      'D-Pad Up'],
+  ['DPAD_DOWN',    'D-Pad Down'],
+  ['DPAD_LEFT',    'D-Pad Left'],
+  ['DPAD_RIGHT',   'D-Pad Right'],
+  ['DPAD_MIDDLE',  'D-Pad Center'],
+  ['TOP_LEFT',     'Top Left (Back)'],
+  ['TOP_RIGHT',    'Top Right (Home / Power)'],
+  ['VOLUME_UP',    'Volume Up'],
+  ['VOLUME_DOWN',  'Volume Down'],
+  ['CHANNEL_UP',   'Channel / Dim Up'],
+  ['CHANNEL_DOWN', 'Channel / Dim Down'],
+  ['BOTTOM_LEFT',  'Bottom Left (Play/Pause)'],
+  ['BOTTOM_RIGHT', 'Bottom Right (Mute)'],
+];
+
+function buildButtonActionOptions(selected) {
+  const groups = [
+    ['Macros', [
+      ['macro:movie',   'Macro: Movie Mode'],
+      ['macro:bright',  'Macro: Bright All'],
+      ['macro:relax',   'Macro: Relax'],
+      ['macro:all_off', 'Macro: All Off'],
+    ]],
+    ['Individual Hue Lights', (S.lights || []).map(l => ['light_toggle:' + l.id, 'Toggle Light: ' + l.name + (l.roomName ? ' (' + l.roomName + ')' : '')])],
+    ['Hue Rooms', (S.rooms || []).flatMap(r => [
+      ['room_toggle:' + r.groupedLightId,   'Toggle Room: ' + r.name],
+      ['room_dim_up:' + r.groupedLightId,   'Brighten Room: ' + r.name],
+      ['room_dim_down:' + r.groupedLightId, 'Dim Room: ' + r.name],
+    ])],
+    ['Hue Scenes', (S.rooms || []).flatMap(r => (r.scenes || []).map(sc => ['scene:' + sc.id, 'Scene: ' + r.name + ' — ' + sc.name]))],
+    ['Android TV Keys', [
+      ['tv:POWER', 'TV: Power'], ['tv:HOME', 'TV: Home'], ['tv:BACK', 'TV: Back'],
+      ['tv:MUTE', 'TV: Mute'], ['tv:VOLUME_UP', 'TV: Vol +'], ['tv:VOLUME_DOWN', 'TV: Vol -'],
+      ['tv:MEDIA_PLAY_PAUSE', 'TV: Play / Pause'], ['tv:MEDIA_NEXT', 'TV: Next'], ['tv:MEDIA_PREVIOUS', 'TV: Previous'],
+      ['tv:DPAD_UP', 'TV: Up'], ['tv:DPAD_DOWN', 'TV: Down'], ['tv:DPAD_LEFT', 'TV: Left'], ['tv:DPAD_RIGHT', 'TV: Right'], ['tv:DPAD_CENTER', 'TV: OK'],
+    ]],
+  ];
+  let html = `<option value="" ${!selected ? 'selected' : ''}>Default / Context-Aware</option>`;
+  for (const [label, opts] of groups) {
+    if (!opts.length) continue;
+    html += `<optgroup label="${esc(label)}">`;
+    for (const [val, txt] of opts) {
+      html += `<option value="${esc(val)}" ${selected === val ? 'selected' : ''}>${esc(txt)}</option>`;
+    }
+    html += '</optgroup>';
+  }
+  return html;
+}
+
+function renderButtonRemapper(c) {
+  const bmap = c.buttonMap || {};
+  return `<div class="grid">` + PHYSICAL_BUTTONS.map(([id, lbl]) => {
+    const cur = bmap[id] || {};
+    return `
+      <div class="stat">
+        <div style="font-weight:700;margin-bottom:6px">${esc(lbl)}</div>
+        <div style="display:flex;flex-direction:column;gap:6px">
+          <label style="font-size:12px;color:var(--muted)">Short Press
+            <select style="width:100%;margin-top:2px;background:#0c0f15;color:var(--text);border:1px solid var(--border);border-radius:8px;padding:6px 8px;font-size:12px"
+              onchange="api('/api/buttons/map',{button:'${id}',press_type:'short',action:this.value}).then(()=>toast('Saved ${esc(lbl)} short press'))">
+              ${buildButtonActionOptions(cur.short || '')}
+            </select>
+          </label>
+          <label style="font-size:12px;color:var(--muted)">Long Press
+            <select style="width:100%;margin-top:2px;background:#0c0f15;color:var(--text);border:1px solid var(--border);border-radius:8px;padding:6px 8px;font-size:12px"
+              onchange="api('/api/buttons/map',{button:'${id}',press_type:'long',action:this.value}).then(()=>toast('Saved ${esc(lbl)} long press'))">
+              ${buildButtonActionOptions(cur.long || '')}
+            </select>
+          </label>
+        </div>
+      </div>
+    `;
+  }).join('') + `</div>`;
+}
+
 function renderSettings() {
   const c = S.settings || {};
   const sw = (sec, key, val) => `<button class="switch ${val ? 'on' : ''}" onclick="setSetting('${sec}','${key}',${!val})">${val ? 'ON' : 'OFF'}</button>`;
@@ -652,6 +743,7 @@ function renderSettings() {
         <div class="row"><label>Proximity Hand-Wave Wake</label>${sw('hardware','proximity_wake',c.proximityWake)}</div>
         <div class="row"><label>Keep Awake on YIO Dock</label>${sw('hardware','keep_awake_on_dock',c.keepAwakeOnDock)}</div>
         <div class="row"><label>Auto Dock StandBy Clock</label>${sw('hardware','dock_standby_clock',c.dockStandbyClock)}</div>
+        <div class="row"><label>Always-On Clock (On Battery)</label>${sw('hardware','always_on_clock',c.alwaysOnClock)}</div>
         <div class="row">
           <label>Low Battery Alert</label>
           <div class="btn-group">${[10,15,20].map(v => `<button class="chip ${c.lowBatteryPct===v?'active':''}" onclick="setSetting('hardware','low_battery_pct',${v})">${v}%</button>`).join('')}</div>
@@ -677,6 +769,7 @@ function renderSettings() {
           <label>Hold Mute Shortcut</label>
           <div class="btn-group">${[['toggle_room','Toggle Room'],['movie_mode','Movie Mode'],['all_off','All Off']].map(([v,l]) => `<button class="chip ${c.holdMuteAction===v?'active':''}" onclick="setSetting('hardware','hold_mute_action','${v}')">${l}</button>`).join('')}</div>
         </div>
+        <div class="row"><label>Context-Aware Standby<div class="sub" style="margin:0">When TV is off, Vol/D-pad dims Hue</div></label>${sw('hardware','context_aware_buttons',c.contextAwareButtons)}</div>
       </div>
 
       <div class="card">
@@ -699,6 +792,14 @@ function renderSettings() {
           <label>Weather City (Open-Meteo)</label>
           <div class="btn-group">${cities.map(city => `<button class="chip ${c.weatherCity===city?'active':''}" onclick="setSetting('ui','weather_city','${esc(city)}')">${esc(city)}</button>`).join('')}</div>
         </div>
+      </div>
+
+      <div class="card" style="grid-column: 1 / -1;">
+        <h2><span>${mi('gamepad',20,'var(--accent)')} Visual Button Remapper (All 13 Physical Buttons)</span>
+          <button class="btn danger sm" onclick="api('/api/buttons/reset',{}).then(()=>toast('Button map reset'))">Reset All</button>
+        </h2>
+        <div class="sub">Override Short Press or Long Press for any physical button to trigger an individual Hue light, room, scene, macro, or Android TV key. Leave on "Default" to use built-in / context-aware behavior.</div>
+        ${renderButtonRemapper(c)}
       </div>
 
       <div class="card">
@@ -750,6 +851,7 @@ function renderSystem() {
         <h2><span>${mi('build',20,'var(--accent)')} System Actions</span></h2>
         <div class="sub">Manage the YIO Revival service running on your Raspberry Pi Zero W.</div>
         <div class="btn-group">
+          <button class="btn primary" onclick="api('/api/system/action',{action:'update_github'}).then(()=>toast('Checking GitHub for updates...'))">${mi('download',16)} Update from GitHub</button>
           <button class="btn" onclick="api('/api/system/action',{action:'restart_app'}).then(()=>toast('Restarting YIO Revival...'))">${mi('restart',16)} Restart App</button>
           <button class="btn danger" onclick="if(confirm('Reboot Pi Zero W?')) api('/api/system/action',{action:'reboot_pi'}).then(()=>toast('Rebooting Pi...'))">⏻ Reboot Pi</button>
           <button class="btn danger" onclick="if(confirm('Reset preferences to defaults?')) api('/api/settings/reset',{}).then(()=>toast('Preferences reset'))">Reset Preferences</button>

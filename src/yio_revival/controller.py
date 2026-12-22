@@ -187,25 +187,46 @@ class RemoteCore:
             self.wake()
 
     async def _idle_sleep_watchdog(self) -> None:
+        weather_ticks = 0
         while True:
             await asyncio.sleep(2.0)
+            weather_ticks += 1
+            if weather_ticks >= 300:  # Every ~10 minutes refresh Open-Meteo + Buienradar 2h rain alert
+                weather_ticks = 0
+                try:
+                    await self.weather.refresh()
+                    self._notify_ui()
+                except Exception:
+                    pass
+
             idle_sec = time.monotonic() - self.last_activity
             timeout = self.config.hardware.sleep_timeout_sec
 
-            if self.battery.charging and self.config.hardware.dock_standby_clock:
-                dock_delay = min(15, timeout) if timeout > 0 else 15
-                if not self.dock_clock_active and idle_sec >= dock_delay:
-                    log.info("Docked & idle (%ss): entering Dock StandBy Clock", dock_delay)
+            dock_aod = self.battery.charging and self.config.hardware.dock_standby_clock
+            bat_aod = (
+                not self.battery.charging
+                and self.config.hardware.always_on_clock
+                and self.battery.soc_pct > self.config.hardware.low_battery_pct
+            )
+
+            if dock_aod or bat_aod:
+                aod_delay = min(15, timeout) if (dock_aod and timeout > 0) else (timeout if timeout > 0 else 25)
+                if not self.dock_clock_active and idle_sec >= aod_delay:
+                    target_bri = 30 if self.battery.charging else 18
+                    log.info("Idle (%ss): entering StandBy AOD Clock (bri=%d%%)", aod_delay, target_bri)
                     if self.hw.asleep:
-                        self.hw.wake_display(30)
+                        self.hw.wake_display(target_bri)
                     else:
-                        self.hw.set_brightness(30)
+                        self.hw.set_brightness(target_bri)
                     self._set_dock_clock(True)
                     self._notify_ui()
                 continue
 
-            if self.dock_clock_active and not self.battery.charging:
-                self.wake()
+            # If battery dropped below low_battery_pct while in AOD, fall back to full sleep
+            if self.dock_clock_active and not (dock_aod or bat_aod):
+                self._set_dock_clock(False)
+                self.hw.sleep_display()
+                self._notify_ui()
                 continue
 
             dock_hold = self.battery.charging and self.config.hardware.keep_awake_on_dock
@@ -221,7 +242,7 @@ class RemoteCore:
         self.battery = bat
         if bat.charging and not was_charging:
             self.last_activity = time.monotonic()
-        elif not bat.charging and was_charging and self.dock_clock_active:
+        elif not bat.charging and was_charging and self.dock_clock_active and not self.config.hardware.always_on_clock:
             self._set_dock_clock(False)
             self.hw.set_brightness(self.config.hardware.manual_brightness)
             changed = True
@@ -240,9 +261,88 @@ class RemoteCore:
                 return r
         return self.hue.rooms[0] if self.hue.rooms else None
 
+    def _execute_mapped_action(self, action_spec: str) -> bool:
+        """Execute a custom button action like 'tv:POWER', 'macro:movie', 'light_toggle:<id>', 'room_toggle:<id>', 'scene:<id>'."""
+        spec = (action_spec or "").strip()
+        if not spec or ":" not in spec:
+            return False
+        kind, target = spec.split(":", 1)
+        if kind == "tv":
+            self.submit(self.tv.send_key(target))
+            return True
+        if kind == "macro":
+            self.run_macro(target)
+            return True
+        if kind == "light_toggle":
+            self.submit(self.hue.toggle_light(target))
+            return True
+        if kind == "room_toggle":
+            self.submit(self.hue.toggle_room(target))
+            return True
+        if kind == "room_dim_up":
+            room = next((r for r in self.hue.rooms if r.grouped_light_id == target), None)
+            if room:
+                self.submit(self.hue.set_room_brightness(target, room.brightness + 15))
+            return True
+        if kind == "room_dim_down":
+            room = next((r for r in self.hue.rooms if r.grouped_light_id == target), None)
+            if room:
+                self.submit(self.hue.set_room_brightness(target, room.brightness - 15))
+            return True
+        if kind == "scene":
+            self.submit(self.hue.activate_scene(target))
+            return True
+        return False
+
+    def set_button_mapping(self, button: str, press_type: str, action_spec: str) -> None:
+        self.touch_activity()
+        bmap = dict(self.config.hardware.button_map or {})
+        entry = dict(bmap.get(button, {}))
+        if action_spec:
+            entry[press_type] = action_spec
+        else:
+            entry.pop(press_type, None)
+        if entry:
+            bmap[button] = entry
+        else:
+            bmap.pop(button, None)
+        self.config.hardware.button_map = bmap
+        self.config.save(self.config_path)
+        self._notify_ui()
+
+    def reset_button_map(self) -> None:
+        self.touch_activity()
+        self.config.hardware.button_map = {}
+        self.config.save(self.config_path)
+        self.status_message = "Button mappings reset to defaults"
+        self._notify_ui()
+
     def _on_button_event(self, ev: ButtonEvent) -> None:
         self.touch_activity()
-        log.info("Button event: %s (%s)", ev.name, "LONG" if ev.is_long else "SHORT")
+        press_type = "long" if ev.is_long else "short"
+        log.info("Button event: %s (%s)", ev.name, press_type.upper())
+
+        # 1) Custom user button remapping (configured in Web Console) takes priority
+        custom = (self.config.hardware.button_map or {}).get(ev.name, {}).get(press_type, "")
+        if custom and self._execute_mapped_action(custom):
+            return
+
+        # 2) Context-aware mode: when TV is in Standby, repurpose Vol / D-pad to control Hue lights
+        if self.config.hardware.context_aware_buttons and not self.tv.state.power_on and not ev.is_long:
+            room = self._primary_room()
+            if room:
+                if ev.name in ("VOLUME_UP", "DPAD_UP"):
+                    self.submit(self.hue.set_room_brightness(room.grouped_light_id, room.brightness + 15))
+                    return
+                if ev.name in ("VOLUME_DOWN", "DPAD_DOWN"):
+                    self.submit(self.hue.set_room_brightness(room.grouped_light_id, room.brightness - 15))
+                    return
+                if ev.name == "DPAD_MIDDLE":
+                    self.submit(self.hue.toggle_room(room.grouped_light_id))
+                    return
+                if ev.name == "BOTTOM_LEFT":
+                    self.run_macro("relax")
+                    return
 
         key_map = {
             "DPAD_UP": "DPAD_UP",
@@ -391,6 +491,64 @@ class RemoteCore:
                 self.status_message = f"{label} failed: {exc}"
                 self._notify_ui()
 
+        if action == "update_github":
+            async def _update_from_github() -> None:
+                if self.hw.is_mock:
+                    self.status_message = "[Mock] Would git pull & restart from GitHub"
+                    self._notify_ui()
+                    return
+                candidates = [
+                    Path("/home/pi/yio-revival"),
+                    Path.home() / "yio-revival",
+                    Path(__file__).resolve().parents[2],
+                ]
+                repo_dir = next((d for d in candidates if (d / ".git").is_dir()), None)
+                if not repo_dir:
+                    self.status_message = "Git repo not found (expected ~/yio-revival)"
+                    self._notify_ui()
+                    return
+                self.status_message = "Checking GitHub for updates..."
+                self._notify_ui()
+                try:
+                    # Run git pull as repo owner so file permissions stay clean
+                    pull_cmd = (
+                        f"cd '{repo_dir}' && "
+                        f"git -c safe.directory='{repo_dir}' fetch origin main && "
+                        f"LOCAL=$(git -c safe.directory='{repo_dir}' rev-parse HEAD) && "
+                        f"REMOTE=$(git -c safe.directory='{repo_dir}' rev-parse origin/main) && "
+                        "if [ \"$LOCAL\" = \"$REMOTE\" ]; then echo UP_TO_DATE; "
+                        f"else git -c safe.directory='{repo_dir}' pull --ff-only origin main && "
+                        "rsync -a --delete src/ /opt/yio/revival/src/ && "
+                        "cp deploy/yio-revival.service /etc/systemd/system/yio-revival.service && "
+                        "systemctl daemon-reload && echo UPDATED; fi"
+                    )
+                    proc = await asyncio.create_subprocess_exec(
+                        "bash", "-c", pull_cmd,
+                        stdout=asyncio.subprocess.PIPE,
+                        stderr=asyncio.subprocess.PIPE,
+                    )
+                    out_b, err_b = await asyncio.wait_for(proc.communicate(), timeout=60.0)
+                    out_s = out_b.decode("utf-8", errors="replace").strip()
+                    err_s = err_b.decode("utf-8", errors="replace").strip()
+                    if proc.returncode != 0:
+                        self.status_message = f"Update failed: {(err_s or out_s)[:90]}"
+                        self._notify_ui()
+                        return
+                    if "UP_TO_DATE" in out_s:
+                        self.status_message = "Already up to date with GitHub!"
+                        self._notify_ui()
+                        return
+                    self.status_message = "Updated from GitHub! Restarting YIO Revival..."
+                    self._notify_ui()
+                    await asyncio.sleep(0.8)
+                    await asyncio.create_subprocess_exec("systemctl", "restart", "yio-revival.service")
+                except Exception as exc:
+                    self.status_message = f"GitHub update error: {exc}"
+                    self._notify_ui()
+
+            self.submit(_update_from_github())
+            return
+
         if action == "restart_app":
             self.submit(_run_cmd(["sudo", "systemctl", "restart", "yio-revival.service"], "Restart YIO Revival"))
         elif action == "reboot_pi":
@@ -476,9 +634,15 @@ class RemoteCore:
         app_info = describe_tv_app(self.tv.state.current_app if self.tv.state.power_on else "Standby")
         notes_list = self.notes.as_list()
         open_notes = sum(1 for n in notes_list if not n.get("done"))
+        lights_on_count = (
+            sum(1 for lt in self.hue.lights if lt.on)
+            if self.hue.lights
+            else sum(1 for r in self.hue.rooms if r.on)
+        )
         return {
             "hueConnected": self.hue.connected,
             "hueBridgeIp": self.hue.bridge_ip or self.config.hue.bridge_ip,
+            "lightsOnCount": lights_on_count,
             "lights": [
                 {
                     "id": lt.id,
@@ -546,10 +710,13 @@ class RemoteCore:
                 "longPressMs": self.config.hardware.long_press_ms,
                 "proximityWake": self.config.hardware.proximity_wake,
                 "dockStandbyClock": self.config.hardware.dock_standby_clock,
+                "alwaysOnClock": self.config.hardware.always_on_clock,
                 "keepAwakeOnDock": self.config.hardware.keep_awake_on_dock,
                 "lowBatteryPct": self.config.hardware.low_battery_pct,
                 "channelRockerAction": self.config.hardware.channel_rocker_action,
                 "holdMuteAction": self.config.hardware.hold_mute_action,
+                "contextAwareButtons": self.config.hardware.context_aware_buttons,
+                "buttonMap": self.config.hardware.button_map,
                 "accentHex": self.config.ui.accent_hex,
                 "defaultTab": self.config.ui.default_tab,
                 "clock24h": self.config.ui.clock_24h,

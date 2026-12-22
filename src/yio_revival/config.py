@@ -42,10 +42,13 @@ class HardwareConfig:
     long_press_ms: int = 500         # 300 | 500 | 800
     proximity_wake: bool = True
     dock_standby_clock: bool = True
+    always_on_clock: bool = True
     keep_awake_on_dock: bool = True
     low_battery_pct: int = 15        # 10 | 15 | 20
     channel_rocker_action: str = "hue_dim"  # hue_dim | tv_channel | tv_volume
     hold_mute_action: str = "toggle_room"   # toggle_room | movie_mode | all_off
+    context_aware_buttons: bool = True
+    button_map: dict[str, dict[str, str]] = field(default_factory=dict)
     touch_device: str = "/dev/input/event0"
     touch_params: str = "rotate=90:invertx"
 

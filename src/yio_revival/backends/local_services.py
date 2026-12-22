@@ -200,6 +200,9 @@ class WeatherService:
             "icon": "partly_cloudy",
             "rainChance": 25,
             "windKmh": 18,
+            "rainComing": False,
+            "rainAlertText": "",
+            "rainPeakMm": 0.0,
             "hourly": [
                 {"hour": "Now", "temp": 7, "rain": 20, "icon": "partly_cloudy"},
                 {"hour": "+1h", "temp": 7, "rain": 35, "icon": "rainy"},
@@ -210,24 +213,67 @@ class WeatherService:
             ],
         }
 
+    @staticmethod
+    def parse_buienradar_text(raw_text: str) -> dict[str, Any]:
+        """Parse Buienradar 2-hour `RRR|HH:MM` (5-min step) forecast into a compact alert dict."""
+        slots: list[tuple[int, str, float]] = []
+        for idx, line in enumerate(raw_text.splitlines()):
+            line = line.strip()
+            if "|" not in line:
+                continue
+            val_s, time_s = line.split("|", 1)
+            try:
+                val = int(val_s.strip())
+            except ValueError:
+                continue
+            mm_h = 0.0 if val <= 0 else round(10.0 ** ((val - 109.0) / 32.0), 2)
+            slots.append((idx * 5, time_s.strip(), mm_h))
+
+        rain_slots = [s for s in slots if s[2] >= 0.1]
+        if not rain_slots:
+            return {"rainComing": False, "rainAlertText": "", "rainPeakMm": 0.0}
+
+        first_min, first_time, first_mm = rain_slots[0]
+        peak_mm = round(max(s[2] for s in rain_slots), 1)
+        if first_min <= 5:
+            label = f"Rain now • {first_mm:.1f} mm/h" if first_mm >= 0.3 else "Light rain now"
+        else:
+            label = f"Rain in {first_min} min ({first_time})"
+        return {"rainComing": True, "rainAlertText": label, "rainPeakMm": peak_mm}
+
     async def refresh(self) -> dict[str, Any]:
         if self.mock:
             return self.data
         try:
             import aiohttp
 
-            url = (
+            om_url = (
                 "https://api.open-meteo.com/v1/forecast"
                 f"?latitude={self.latitude}&longitude={self.longitude}"
                 "&current=temperature_2m,apparent_temperature,weather_code,wind_speed_10m"
                 "&hourly=temperature_2m,precipitation_probability,weather_code"
                 "&forecast_days=1&timezone=auto"
             )
+            br_url = f"https://gpsgadget.buienradar.nl/data/raintext/?lat={self.latitude:.2f}&lon={self.longitude:.2f}"
+
+            rain_info = {
+                "rainComing": self.data.get("rainComing", False),
+                "rainAlertText": self.data.get("rainAlertText", ""),
+                "rainPeakMm": self.data.get("rainPeakMm", 0.0),
+            }
+
             async with aiohttp.ClientSession() as session:
-                async with session.get(url, timeout=6) as resp:
+                async with session.get(om_url, timeout=6) as resp:
                     if resp.status != 200:
                         return self.data
                     raw = await resp.json()
+
+                try:
+                    async with session.get(br_url, timeout=5) as br_resp:
+                        if br_resp.status == 200:
+                            rain_info = self.parse_buienradar_text(await br_resp.text())
+                except Exception as exc:
+                    log.debug("Buienradar 2h fetch skipped: %s", exc)
 
             cur = raw.get("current", {})
             wcode = int(cur.get("weather_code", 2))
@@ -258,6 +304,9 @@ class WeatherService:
                 "icon": icon,
                 "rainChance": slots[0]["rain"] if slots else 0,
                 "windKmh": int(round(float(cur.get("wind_speed_10m", 10)))),
+                "rainComing": rain_info["rainComing"],
+                "rainAlertText": rain_info["rainAlertText"],
+                "rainPeakMm": rain_info["rainPeakMm"],
                 "hourly": slots or self.data["hourly"],
             }
         except Exception as exc:

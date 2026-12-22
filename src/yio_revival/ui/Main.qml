@@ -324,6 +324,29 @@ Window {
                                 }
                             }
                         }
+
+                        // Dutch Rain Alert Pill (Buienradar 2-hour forecast — hidden when dry!)
+                        Rectangle {
+                            visible: root.ui.weather && root.ui.weather.rainComing === true
+                            radius: 12
+                            color: "#99102a43"
+                            border.color: "#6638bdf8"
+                            implicitWidth: rainAlertRow.implicitWidth + 22
+                            implicitHeight: 30
+                            Row {
+                                id: rainAlertRow
+                                anchors.centerIn: parent
+                                spacing: 6
+                                MaterialIcon { anchors.verticalCenter: parent.verticalCenter; name: "rainy"; size: 17; color: "#38bdf8" }
+                                Text {
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    text: (root.ui.weather && root.ui.weather.rainAlertText) || ""
+                                    color: "#e0f2fe"
+                                    font.pixelSize: 12
+                                    font.weight: Font.DemiBold
+                                }
+                            }
+                        }
                     }
 
                     Item { Layout.fillHeight: true }
@@ -1341,6 +1364,15 @@ Window {
                                 }
                                 RowLayout {
                                     Layout.fillWidth: true
+                                    Text { text: "Always-On Clock (On Battery)"; color: "#e2e8f0"; font.pixelSize: 14 }
+                                    Item { Layout.fillWidth: true }
+                                    Switch {
+                                        checked: root.cfg.alwaysOnClock !== false
+                                        onToggled: bridge.updateSetting("hardware", "always_on_clock", checked)
+                                    }
+                                }
+                                RowLayout {
+                                    Layout.fillWidth: true
                                     spacing: 6
                                     Text { text: "Low Battery Alert:"; color: "#94a3b8"; font.pixelSize: 13 }
                                     Item { Layout.fillWidth: true }
@@ -1482,6 +1514,19 @@ Window {
                                             Text { anchors.centerIn: parent; text: modelData.lbl; color: active ? "#0b0e14" : "#cbd5e1"; font.pixelSize: 12; font.weight: Font.DemiBold }
                                             MouseArea { anchors.fill: parent; onClicked: bridge.updateSetting("hardware", "hold_mute_action", modelData.val) }
                                         }
+                                    }
+                                }
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    ColumnLayout {
+                                        spacing: 1
+                                        Text { text: "Context-Aware Standby Buttons"; color: "#e2e8f0"; font.pixelSize: 14 }
+                                        Text { text: "When TV is off, Vol/D-pad dims Hue lights"; color: "#8891a2"; font.pixelSize: 11 }
+                                    }
+                                    Item { Layout.fillWidth: true }
+                                    Switch {
+                                        checked: root.cfg.contextAwareButtons !== false
+                                        onToggled: bridge.updateSetting("hardware", "context_aware_buttons", checked)
                                     }
                                 }
                             }
@@ -1665,7 +1710,7 @@ Window {
 
                         Rectangle {
                             Layout.fillWidth: true
-                            Layout.preferredHeight: 176
+                            Layout.preferredHeight: 224
                             radius: 22
                             color: "#1c202a"
                             border.color: "#2a2f3d"
@@ -1675,6 +1720,11 @@ Window {
                                 anchors.margins: 14
                                 spacing: 10
                                 Text { text: "Maintenance & About"; color: "#ffffff"; font.pixelSize: 16; font.weight: Font.DemiBold }
+                                Button {
+                                    Layout.fillWidth: true
+                                    text: "Update from GitHub"
+                                    onClicked: bridge.systemAction("update_github")
+                                }
                                 RowLayout {
                                     Layout.fillWidth: true; spacing: 8
                                     Button { Layout.fillWidth: true; text: "Restart App"; onClicked: bridge.systemAction("restart_app") }
@@ -2209,6 +2259,7 @@ Window {
         }
 
         Column {
+            z: 1
             spacing: 10
             anchors.horizontalCenter: parent.horizontalCenter
             anchors.verticalCenter: parent.verticalCenter
@@ -2250,29 +2301,71 @@ Window {
             Rectangle {
                 anchors.horizontalCenter: parent.horizontalCenter
                 radius: 14
-                color: "#111c17"
-                border.color: "#1f4d38"
+                color: root.ui.batteryCharging ? "#111c17" : "#14171f"
+                border.color: root.ui.batteryCharging ? "#1f4d38" : "#272d3b"
                 implicitWidth: dockBatRow.implicitWidth + 24
                 implicitHeight: 30
                 Row {
                     id: dockBatRow
                     anchors.centerIn: parent
                     spacing: 6
-                    MaterialIcon { anchors.verticalCenter: parent.verticalCenter; name: "bolt"; size: 16; color: "#34d399" }
+                    MaterialIcon {
+                        anchors.verticalCenter: parent.verticalCenter
+                        name: root.ui.batteryCharging ? "bolt" : "battery"
+                        size: 16
+                        color: root.ui.batteryCharging ? "#34d399" : "#94a3b8"
+                    }
                     Text {
                         anchors.verticalCenter: parent.verticalCenter
-                        text: "Charging " + (root.ui.batteryPct || 0) + "%"
-                        color: "#34d399"
+                        text: (root.ui.batteryCharging ? "Charging " : "Battery ") + (root.ui.batteryPct || 0) + "%"
+                        color: root.ui.batteryCharging ? "#34d399" : "#94a3b8"
                         font.pixelSize: 13
                         font.weight: Font.DemiBold
                     }
                 }
             }
+
+            // "Lights Still On" subtle amber indicator with 1-tap All Off directly from StandBy/AOD
+            Rectangle {
+                visible: (root.ui.lightsOnCount || 0) > 0
+                anchors.horizontalCenter: parent.horizontalCenter
+                radius: 16
+                color: "#291c0a"
+                border.color: "#f59e0b"
+                border.width: 1
+                implicitWidth: aodLightsRow.implicitWidth + 26
+                implicitHeight: 34
+                z: 2
+                Row {
+                    id: aodLightsRow
+                    anchors.centerIn: parent
+                    spacing: 8
+                    Rectangle {
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: 8; height: 8; radius: 4; color: "#f59e0b"
+                    }
+                    Text {
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: (root.ui.lightsOnCount || 0) + ((root.ui.lightsOnCount || 0) === 1 ? " light on  •  All Off" : " lights on  •  All Off")
+                        color: "#fde68a"
+                        font.pixelSize: 13
+                        font.weight: Font.DemiBold
+                    }
+                }
+                MouseArea {
+                    anchors.fill: parent
+                    onClicked: {
+                        mouse.accepted = true
+                        bridge.runMacro("all_off")
+                    }
+                }
+            }
         }
 
-        // Tap anywhere to immediately dismiss Dock StandBy Clock
+        // Tap anywhere else on StandBy/AOD Clock to wake immediately
         MouseArea {
             anchors.fill: parent
+            z: 0
             onClicked: bridge.wake()
         }
     }

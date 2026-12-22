@@ -94,6 +94,14 @@ class TestLocalServices(unittest.TestCase):
         self.assertIn("tempC", data)
         self.assertEqual(len(data["hourly"]), 6)
 
+        # Buienradar 2-hour rain parser
+        dry = WeatherService.parse_buienradar_text("000|14:00\n000|14:05\n000|14:10\n")
+        self.assertFalse(dry["rainComing"])
+        self.assertEqual(dry["rainAlertText"], "")
+        wet = WeatherService.parse_buienradar_text("000|14:00\n000|14:05\n000|14:10\n000|14:15\n110|14:20\n")
+        self.assertTrue(wet["rainComing"])
+        self.assertIn("20 min", wet["rainAlertText"])
+
         sys_info = read_system_telemetry()
         for key in ("cpuPct", "memUsedMb", "memTotalMb", "swapUsedMb", "swapTotalMb", "socTempC", "ipAddr", "wifiDbm"):
             self.assertIn(key, sys_info)
@@ -177,6 +185,16 @@ class TestRemoteCoreIntegration(unittest.TestCase):
                 # Settings update (weather city)
                 core.update_setting("ui", "weather_city", "Ede")
                 self.assertEqual(core.config.ui.weather_city, "Ede")
+
+                # Button remapper + context-aware standby buttons + lightsOnCount
+                self.assertGreater(core.snapshot()["lightsOnCount"], 0)
+                core.set_button_mapping("TOP_LEFT", "long", "macro:all_off")
+                self.assertEqual(core.config.hardware.button_map["TOP_LEFT"]["long"], "macro:all_off")
+                core._on_button_event(ButtonEvent("TOP_LEFT", is_long=True))
+                time.sleep(0.08)
+                self.assertEqual(core.snapshot()["lightsOnCount"], 0)
+                core.reset_button_map()
+                self.assertEqual(core.config.hardware.button_map, {})
             finally:
                 core.stop()
 
