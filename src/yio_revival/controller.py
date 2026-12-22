@@ -610,17 +610,34 @@ class RemoteCore:
                 self.status_message = "Checking GitHub for updates..."
                 self._notify_ui()
                 try:
-                    # Run git pull as repo owner so file permissions stay clean
+                    # Run git fetch/pull as repo owner (e.g. pi) so .git permissions stay clean,
+                    # compare against FETCH_HEAD (works even on shallow/single-branch clones where
+                    # refs/remotes/origin/main isn't updated), and always verify /opt/yio/revival/src/.
                     pull_cmd = (
                         f"cd '{repo_dir}' && "
-                        f"git -c safe.directory='{repo_dir}' fetch origin main && "
-                        f"LOCAL=$(git -c safe.directory='{repo_dir}' rev-parse HEAD) && "
-                        f"REMOTE=$(git -c safe.directory='{repo_dir}' rev-parse origin/main) && "
-                        "if [ \"$LOCAL\" = \"$REMOTE\" ]; then echo UP_TO_DATE; "
-                        f"else git -c safe.directory='{repo_dir}' pull --ff-only origin main && "
-                        "rsync -a --delete src/ /opt/yio/revival/src/ && "
-                        "cp deploy/yio-revival.service /etc/systemd/system/yio-revival.service && "
-                        "systemctl daemon-reload && echo UPDATED; fi"
+                        "OWNER=$(stat -c %U .) && "
+                        "run_git() { "
+                        "  if [ \"$(id -u)\" = \"0\" ] && [ \"$OWNER\" != \"root\" ]; then "
+                        f"    runuser -u \"$OWNER\" -- git -c safe.directory='{repo_dir}' \"$@\"; "
+                        f"  else git -c safe.directory='{repo_dir}' \"$@\"; fi; "
+                        "} && "
+                        "run_git fetch --prune origin main && "
+                        "LOCAL=$(run_git rev-parse HEAD) && "
+                        "REMOTE=$(run_git rev-parse FETCH_HEAD) && "
+                        "SHORT=$(run_git rev-parse --short FETCH_HEAD) && "
+                        "CHANGED=0 && "
+                        "if [ \"$LOCAL\" != \"$REMOTE\" ]; then "
+                        "  run_git merge --ff-only FETCH_HEAD && CHANGED=1; "
+                        "fi && "
+                        "RSYNC_OUT=$(rsync -ai --delete src/ /opt/yio/revival/src/) && "
+                        "if [ -n \"$RSYNC_OUT\" ]; then CHANGED=1; fi && "
+                        "if [ \"$CHANGED\" = \"1\" ]; then "
+                        "  cp deploy/yio-revival.service /etc/systemd/system/yio-revival.service && "
+                        "  systemctl daemon-reload && "
+                        "  echo \"UPDATED:$SHORT\"; "
+                        "else "
+                        "  echo \"UP_TO_DATE:$SHORT\"; "
+                        "fi"
                     )
                     proc = await asyncio.create_subprocess_exec(
                         "bash", "-c", pull_cmd,
@@ -634,11 +651,17 @@ class RemoteCore:
                         self.status_message = f"Update failed: {(err_s or out_s)[:90]}"
                         self._notify_ui()
                         return
-                    if "UP_TO_DATE" in out_s:
-                        self.status_message = "Already up to date with GitHub!"
+                    short_sha = ""
+                    for line in reversed(out_s.splitlines()):
+                        if line.startswith("UP_TO_DATE:") or line.startswith("UPDATED:"):
+                            short_sha = line.split(":", 1)[1].strip()
+                            break
+                    sha_tag = f" ({short_sha})" if short_sha else ""
+                    if "UP_TO_DATE:" in out_s:
+                        self.status_message = f"Already up to date with GitHub{sha_tag}!"
                         self._notify_ui()
                         return
-                    self.status_message = "Updated from GitHub! Restarting YIO Revival..."
+                    self.status_message = f"Updated from GitHub{sha_tag}! Restarting YIO Revival..."
                     self._notify_ui()
                     await asyncio.sleep(0.8)
                     await asyncio.create_subprocess_exec("systemctl", "restart", "yio-revival.service")
