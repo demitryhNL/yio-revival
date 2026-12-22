@@ -65,6 +65,8 @@ Window {
     property string pinEntry: ""
     property bool showWifiModal: false
     property bool showNotesModal: false
+    property bool showNavMenu: false
+    property string requestedAppTool: ""
     property string selectedWifiSsid: ""
     property string wifiPassword: ""
     property string clockText: Qt.formatTime(new Date(), (cfg && cfg.clock24h === false) ? "h:mm AP" : "HH:mm")
@@ -346,6 +348,84 @@ Window {
                                 }
                             }
                         }
+
+                        // Kliko / Afvalkalender Reminder Pill (Oude IJsselstreek — only shown Today/Tomorrow!)
+                        Rectangle {
+                            visible: root.ui.afval && root.ui.afval.reminderActive === true
+                            radius: 12
+                            color: "#aa121a16"
+                            border.color: (root.ui.afval && root.ui.afval.reminderColor) || "#22c55e"
+                            implicitWidth: homeAfvalRow.implicitWidth + 22
+                            implicitHeight: 30
+                            Row {
+                                id: homeAfvalRow
+                                anchors.centerIn: parent
+                                spacing: 6
+                                MaterialIcon {
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    name: "recycling"; size: 17
+                                    color: (root.ui.afval && root.ui.afval.reminderColor) || "#22c55e"
+                                }
+                                Text {
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    text: (root.ui.afval && root.ui.afval.reminderText) || ""
+                                    color: "#f8fafc"
+                                    font.pixelSize: 12
+                                    font.weight: Font.DemiBold
+                                }
+                            }
+                            MouseArea {
+                                anchors.fill: parent
+                                onClicked: {
+                                    bridge.haptic("click")
+                                    root.requestedAppTool = "afval"
+                                    root.currentTab = 4
+                                }
+                            }
+                        }
+
+                        // Live Energy (HomeWizard P1 + EnergyZero NL Dynamic Price) Pill
+                        Rectangle {
+                            property var en: root.ui.energy || ({})
+                            property var p1: en.p1 || ({})
+                            property var pr: en.prices || ({})
+                            visible: p1.connected === true || pr.available === true
+                            radius: 12
+                            color: "#aa121620"
+                            border.color: en.isSolarExport ? "#22c55e" : "#44f59e0b"
+                            implicitWidth: homeEnergyRow.implicitWidth + 22
+                            implicitHeight: 30
+                            Row {
+                                id: homeEnergyRow
+                                anchors.centerIn: parent
+                                spacing: 6
+                                MaterialIcon {
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    name: (root.ui.energy && root.ui.energy.isSolarExport) ? "solar" : "bolt"
+                                    size: 16
+                                    color: (root.ui.energy && root.ui.energy.isSolarExport) ? "#22c55e" : "#f59e0b"
+                                }
+                                Text {
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    property var en: root.ui.energy || ({})
+                                    property var p1: en.p1 || ({})
+                                    property var pr: en.prices || ({})
+                                    text: (p1.connected ? ((en.powerLabel || "0 W") + (pr.available ? " • " : "")) : "")
+                                        + (pr.available ? ("€" + Number(pr.currentPriceEur || 0).toFixed(2) + (pr.cheapestHour ? (" • Low " + pr.cheapestHour) : "")) : "")
+                                    color: "#f8fafc"
+                                    font.pixelSize: 12
+                                    font.weight: Font.Medium
+                                }
+                            }
+                            MouseArea {
+                                anchors.fill: parent
+                                onClicked: {
+                                    bridge.haptic("click")
+                                    root.requestedAppTool = "energy"
+                                    root.currentTab = 4
+                                }
+                            }
+                        }
                     }
 
                     Item { Layout.fillHeight: true }
@@ -489,7 +569,7 @@ Window {
                             Button {
                                 text: "Open Setup to Pair Hue"
                                 Layout.alignment: Qt.AlignHCenter
-                                onClicked: root.currentTab = 4
+                                onClicked: root.currentTab = 5
                             }
                         }
                     }
@@ -1038,12 +1118,42 @@ Window {
             }
 
             // -----------------------------------------------------------------
-            // TAB 4: SETUP & PAIRING (Wi-Fi + Hue + Android TV + Settings)
+            // TAB 4: APPS & UTILITIES (Guest Wi-Fi QR, Energy/P1, Afvalkalender)
+            // -----------------------------------------------------------------
+            Loader {
+                id: appsTabLoader
+                anchors.fill: parent
+                visible: root.currentTab === 4
+                active: root.currentTab === 4 || item !== null
+                source: "AppsTab.qml"
+                onLoaded: {
+                    item.ui = Qt.binding(function() { return root.ui })
+                    item.accentColor = Qt.binding(function() { return root.accentColor })
+                    item.openNotesRequested.connect(function() { root.showNotesModal = true })
+                    if (root.requestedAppTool !== "") {
+                        item.activeTool = root.requestedAppTool
+                        root.requestedAppTool = ""
+                    }
+                }
+            }
+
+            Connections {
+                target: root
+                function onRequestedAppToolChanged() {
+                    if (appsTabLoader.item && root.requestedAppTool !== "") {
+                        appsTabLoader.item.activeTool = root.requestedAppTool
+                        root.requestedAppTool = ""
+                    }
+                }
+            }
+
+            // -----------------------------------------------------------------
+            // TAB 5: SETUP & PAIRING (Wi-Fi + Hue + Android TV + Settings)
             // -----------------------------------------------------------------
             Flickable {
                 anchors.fill: parent
                 anchors.margins: 16
-                visible: root.currentTab === 4
+                visible: root.currentTab === 5
                 contentWidth: width
                 contentHeight: setupCol.implicitHeight + 24
                 boundsBehavior: Flickable.StopAtBounds
@@ -2064,67 +2174,126 @@ Window {
             }
         }
 
-        // =====================================================================
-        // BOTTOM 5-TAB NAVIGATION BAR (Home | Lights | TV | Music | Setup)
-        // =====================================================================
+    }
+
+    // =========================================================================
+    // FLOATING HAMBURGER MENU FAB (Bottom-Right Corner — replaces bottom nav bar)
+    // =========================================================================
+    Rectangle {
+        id: navFab
+        anchors.right: parent.right
+        anchors.bottom: parent.bottom
+        anchors.rightMargin: 16
+        anchors.bottomMargin: 16
+        width: 56
+        height: 56
+        radius: 18
+        z: 55
+        color: root.showNavMenu ? "#242a38" : root.accentColor
+        border.width: 1
+        border.color: root.showNavMenu ? "#475569" : "#ffffff"
+        visible: !dockClockOverlay.visible && !touchKeyboard.isOpen
+
+        MaterialIcon {
+            anchors.centerIn: parent
+            name: root.showNavMenu ? "close" : "menu"
+            size: 28
+            color: root.showNavMenu ? "#ffffff" : "#0b0e14"
+        }
+
+        MouseArea {
+            anchors.fill: parent
+            onClicked: {
+                bridge.haptic("click")
+                root.showNavMenu = !root.showNavMenu
+            }
+        }
+    }
+
+    // Floating Material You Navigation Menu Sheet
+    Rectangle {
+        id: navDrawerBackdrop
+        anchors.fill: parent
+        color: "#aa080a0f"
+        z: 54
+        visible: root.showNavMenu
+
+        MouseArea {
+            anchors.fill: parent
+            onClicked: root.showNavMenu = false
+        }
+
         Rectangle {
-            Layout.fillWidth: true
-            Layout.preferredHeight: 74
-            color: "#0c0e12"
+            anchors.right: parent.right
+            anchors.bottom: parent.bottom
+            anchors.rightMargin: 16
+            anchors.bottomMargin: 82
+            width: 226
+            height: navMenuCol.implicitHeight + 24
+            radius: 24
+            color: "#161a24"
+            border.width: 1
+            border.color: "#2d3548"
 
-            Rectangle { anchors.top: parent.top; width: parent.width; height: 1; color: "#1e222c" }
+            MouseArea { anchors.fill: parent }
 
-            RowLayout {
+            ColumnLayout {
+                id: navMenuCol
                 anchors.fill: parent
-                anchors.margins: 8
-                spacing: 4
+                anchors.margins: 12
+                spacing: 6
 
                 Repeater {
                     model: [
                         { idx: 0, icon: "home",      label: "Home" },
                         { idx: 1, icon: "lightbulb", label: "Lights" },
                         { idx: 2, icon: "tv",        label: "TV" },
-                        { idx: 3, icon: "music",     label: "Music" },
-                        { idx: 4, icon: "settings",  label: "Setup" }
+                        { idx: 3, icon: "music",     label: "YouTube Music" },
+                        { idx: 4, icon: "apps",      label: "Apps & Tools" },
+                        { idx: 5, icon: "settings",  label: "Setup" }
                     ]
                     delegate: Rectangle {
                         Layout.fillWidth: true
-                        Layout.fillHeight: true
-                        radius: 14
-                        color: "transparent"
+                        Layout.preferredHeight: 48
+                        radius: 16
+                        property bool active: root.currentTab === modelData.idx
+                        color: active ? root.hexAlpha(root.accentColor, 0.25) : "transparent"
+                        border.width: active ? 1 : 0
+                        border.color: active ? root.accentColor : "transparent"
 
-                        ColumnLayout {
-                            anchors.centerIn: parent
-                            spacing: 3
-                            // Material You active "pill" indicator behind the icon
-                            Rectangle {
-                                Layout.alignment: Qt.AlignHCenter
-                                Layout.preferredWidth: 58; Layout.preferredHeight: 30; radius: 15
-                                color: root.currentTab === modelData.idx ? Qt.rgba(root.accentColor.r, root.accentColor.g, root.accentColor.b, 0.28) : "transparent"
-                                MaterialIcon {
-                                    anchors.centerIn: parent
-                                    name: modelData.icon; size: 24
-                                    color: root.currentTab === modelData.idx ? "#ffffff" : "#80899a"
-                                }
+                        RowLayout {
+                            anchors.fill: parent
+                            anchors.leftMargin: 14
+                            anchors.rightMargin: 14
+                            spacing: 12
+                            MaterialIcon {
+                                name: modelData.icon
+                                size: 22
+                                color: active ? root.accentColor : "#cbd5e1"
                             }
                             Text {
                                 text: modelData.label
-                                color: root.currentTab === modelData.idx ? "#ffffff" : "#80899a"
-                                font.pixelSize: 11
-                                font.weight: root.currentTab === modelData.idx ? Font.DemiBold : Font.Normal
-                                Layout.alignment: Qt.AlignHCenter
+                                color: active ? "#ffffff" : "#cbd5e1"
+                                font.pixelSize: 15
+                                font.weight: active ? Font.Bold : Font.Medium
+                                Layout.fillWidth: true
                             }
                         }
 
                         MouseArea {
                             anchors.fill: parent
                             onClicked: {
+                                bridge.haptic("click")
+                                root.showNavMenu = false
                                 root.activeRoom = null
                                 root.activeLight = null
                                 root.showPinModal = false
                                 root.showWifiModal = false
                                 root.showNotesModal = false
                                 touchKeyboard.userHidden = true
+                                if (modelData.idx === 4 && appsTabLoader.item) {
+                                    appsTabLoader.item.activeTool = ""
+                                }
                                 root.currentTab = modelData.idx
                             }
                         }
@@ -2334,6 +2503,61 @@ Window {
                         anchors.verticalCenter: parent.verticalCenter
                         text: (root.ui.batteryCharging ? "Charging " : "Battery ") + (root.ui.batteryPct || 0) + "%"
                         color: root.ui.batteryCharging ? "#34d399" : "#94a3b8"
+                        font.pixelSize: 13
+                        font.weight: Font.DemiBold
+                    }
+                }
+            }
+
+            // Live HomeWizard P1 + EnergyZero Price compact readout on AOD Clock
+            Row {
+                property var en: root.ui.energy || ({})
+                property var p1: en.p1 || ({})
+                property var pr: en.prices || ({})
+                visible: p1.connected === true || pr.available === true
+                anchors.horizontalCenter: parent.horizontalCenter
+                spacing: 6
+                MaterialIcon {
+                    anchors.verticalCenter: parent.verticalCenter
+                    name: (root.ui.energy && root.ui.energy.isSolarExport) ? "solar" : "bolt"
+                    size: 16
+                    color: (root.ui.energy && root.ui.energy.isSolarExport) ? "#34d399" : "#f59e0b"
+                }
+                Text {
+                    anchors.verticalCenter: parent.verticalCenter
+                    property var en: root.ui.energy || ({})
+                    property var p1: en.p1 || ({})
+                    property var pr: en.prices || ({})
+                    text: (p1.connected ? ((en.powerLabel || "0 W") + (pr.available ? " • " : "")) : "")
+                        + (pr.available ? ("€" + Number(pr.currentPriceEur || 0).toFixed(2)) : "")
+                    color: (root.ui.energy && root.ui.energy.isSolarExport) ? "#34d399" : "#cbd5e1"
+                    font.pixelSize: 14
+                    font.weight: Font.Medium
+                }
+            }
+
+            // Kliko / Afval Reminder pill on AOD Clock (only when Today or Tomorrow!)
+            Rectangle {
+                visible: root.ui.afval && root.ui.afval.reminderActive === true
+                anchors.horizontalCenter: parent.horizontalCenter
+                radius: 14
+                color: "#11181c"
+                border.color: (root.ui.afval && root.ui.afval.reminderColor) || "#22c55e"
+                implicitWidth: aodAfvalRow.implicitWidth + 24
+                implicitHeight: 30
+                Row {
+                    id: aodAfvalRow
+                    anchors.centerIn: parent
+                    spacing: 6
+                    MaterialIcon {
+                        anchors.verticalCenter: parent.verticalCenter
+                        name: "recycling"; size: 16
+                        color: (root.ui.afval && root.ui.afval.reminderColor) || "#22c55e"
+                    }
+                    Text {
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: (root.ui.afval && root.ui.afval.reminderText) || ""
+                        color: "#f1f5f9"
                         font.pixelSize: 13
                         font.weight: Font.DemiBold
                     }

@@ -77,10 +77,21 @@ class MusicConfig:
 
 
 @dataclass
+class HouseholdConfig:
+    p1_host: str = ""                 # HomeWizard P1 Meter local IP (auto-discoverable via _hwenergy._tcp)
+    afval_postcode: str = "7064GM"    # Afvalportaal Oude IJsselstreek (Schoolstraat 13A, Silvolde)
+    afval_house_number: str = "13A"
+    guest_wifi_ssid: str = ""
+    guest_wifi_password: str = ""
+    guest_wifi_security: str = "WPA"  # WPA | nopass
+
+
+@dataclass
 class AppConfig:
     hue: HueConfig = field(default_factory=HueConfig)
     tv: TvConfig = field(default_factory=TvConfig)
     music: MusicConfig = field(default_factory=MusicConfig)
+    household: HouseholdConfig = field(default_factory=HouseholdConfig)
     hardware: HardwareConfig = field(default_factory=HardwareConfig)
     ui: UiConfig = field(default_factory=UiConfig)
 
@@ -107,6 +118,7 @@ class AppConfig:
             ("hue", self.hue),
             ("tv", self.tv),
             ("music", self.music),
+            ("household", self.household),
             ("hardware", self.hardware),
             ("ui", self.ui),
         ):

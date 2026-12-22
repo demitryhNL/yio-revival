@@ -62,7 +62,7 @@ Item {
 }
 '''
 
-for base in (ROOT/"src/yio_revival/ui", ROOT/"apps"):
+for base in (ROOT/"src/yio_revival/ui",):
     (base/"MaterialIcons.js").write_text(qml_js)
     (base/"MaterialIcon.qml").write_text(qml)
 

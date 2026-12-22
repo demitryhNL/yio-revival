@@ -19,6 +19,11 @@ from yio_revival.backends.local_services import (
 )
 from yio_revival.backends.tv_client import AndroidTvRemoteV2Client, BaseTvClient, MockTvClient
 from yio_revival.backends.web_portal import WebPortalServer
+from yio_revival.backends.household_services import (
+    AfvalService,
+    EnergyAndP1Service,
+    build_wifi_qr_svg_uri,
+)
 from yio_revival.backends.ytmusic_cast import YouTubeMusicCastService
 from yio_revival.config import WEATHER_CITIES, AppConfig
 from yio_revival.hw.yio_hardware import BaseHardware, ButtonEvent, create_hardware
@@ -92,6 +97,17 @@ class RemoteCore:
             bt_name=config.music.bt_name,
             mock=mock_hue and mock_tv,
         )
+        self.energy = EnergyAndP1Service(
+            p1_host=config.household.p1_host,
+            mock=mock_hue and mock_tv,
+        )
+        self.afval = AfvalService(
+            postcode=config.household.afval_postcode,
+            house_number=config.household.afval_house_number,
+            mock=mock_hue and mock_tv,
+        )
+        self._qr_cache_key: tuple[str, str, str] | None = None
+        self._qr_cache_uri: str = ""
         self._rev_lights = 1
         self._rev_rooms = 1
         self._rev_notes = 1
@@ -118,6 +134,7 @@ class RemoteCore:
         self.tv.on_state_changed = self._notify_ui
         self.notes.on_changed = self._on_notes_changed
         self.music.on_state_changed = self._on_music_changed
+        self.energy.on_state_changed = self._notify_ui
 
     def set_ui_callback(self, cb) -> None:
         self._ui_notify_cb = cb
@@ -151,7 +168,7 @@ class RemoteCore:
 
     async def _async_start(self) -> None:
         self.hw.start(self._loop)
-        tasks = [self.hue.start(), self.tv.start(), self.music.start(), self.weather.refresh(), self.wifi.scan()]
+        tasks = [self.hue.start(), self.tv.start(), self.music.start(), self.weather.refresh(), self.energy.refresh_prices(), self.energy.refresh_p1(), self.afval.refresh(), self.wifi.scan()]
         if self.config.ui.daily_wallpaper:
             tasks.append(self.wallpaper.refresh(day_offset=0))
         if self.enable_web_portal:
@@ -218,13 +235,39 @@ class RemoteCore:
 
     async def _idle_sleep_watchdog(self) -> None:
         weather_ticks = 0
+        p1_ticks = 0
+        price_ticks = 0
+        afval_ticks = 0
         while True:
             await asyncio.sleep(2.0)
             weather_ticks += 1
+            p1_ticks += 1
+            price_ticks += 1
+            afval_ticks += 1
+            if p1_ticks >= 3:  # Every 6s poll local HomeWizard P1 Meter (if configured & awake)
+                p1_ticks = 0
+                if self.energy.p1_host and not self.hw.asleep:
+                    try:
+                        await self.energy.refresh_p1()
+                    except Exception:
+                        pass
             if weather_ticks >= 300:  # Every ~10 minutes refresh Open-Meteo + Buienradar 2h rain alert
                 weather_ticks = 0
                 try:
                     await self.weather.refresh()
+                    self._notify_ui()
+                except Exception:
+                    pass
+            if price_ticks >= 900:  # Every ~30 minutes refresh EnergyZero NL electricity prices
+                price_ticks = 0
+                try:
+                    await self.energy.refresh_prices()
+                except Exception:
+                    pass
+            if afval_ticks >= 10800:  # Every ~6 hours refresh Oude IJsselstreek Afvalkalender
+                afval_ticks = 0
+                try:
+                    await self.afval.refresh()
                     self._notify_ui()
                 except Exception:
                     pass
@@ -500,9 +543,18 @@ class RemoteCore:
                     self.weather.longitude = lon
                     self.submit(self.weather.refresh())
             elif key == "default_tab":
-                self.config.ui.default_tab = max(0, min(4, int(value)))
+                self.config.ui.default_tab = max(0, min(5, int(value)))
             elif key == "daily_wallpaper" and bool(value):
                 self.submit(self.wallpaper.refresh(day_offset=0))
+        elif section == "household":
+            if key == "p1_host":
+                self.energy.p1_host = str(value).strip()
+                self.energy.p1_data["host"] = self.energy.p1_host
+                self.submit(self.energy.refresh_p1())
+            elif key in ("afval_postcode", "afval_house_number"):
+                self.afval.postcode = self.config.household.afval_postcode.replace(" ", "").upper()
+                self.afval.house_number = self.config.household.afval_house_number.strip().upper()
+                self.submit(self.afval.refresh())
 
         self.config.save(self.config_path)
         self._notify_ui()
@@ -705,6 +757,22 @@ class RemoteCore:
             "artworkUrl": "",
         }
 
+    def _guest_wifi_snapshot(self) -> dict[str, Any]:
+        ssid = (self.config.household.guest_wifi_ssid or self.wifi.ssid or "").strip()
+        pwd = self.config.household.guest_wifi_password or ""
+        sec = self.config.household.guest_wifi_security or "WPA"
+        ck = (ssid, pwd, sec)
+        if ck != self._qr_cache_key:
+            self._qr_cache_key = ck
+            self._qr_cache_uri = build_wifi_qr_svg_uri(ssid, pwd, sec) if ssid else ""
+        return {
+            "ssid": ssid,
+            "password": pwd,
+            "security": sec,
+            "configured": bool(ssid),
+            "qrUri": self._qr_cache_uri,
+        }
+
     def snapshot(self) -> dict[str, Any]:
         """Plain JSON-serializable state snapshot consumed directly by QML and Web Portal."""
         app_info = describe_tv_app(self.tv.state.current_app if self.tv.state.power_on else "Standby")
@@ -724,6 +792,9 @@ class RemoteCore:
             "notesRev": self._rev_notes,
             "musicRev": self._rev_music,
             "music": self.music.as_dict(),
+            "energy": self.energy.as_dict(),
+            "afval": self.afval.data,
+            "guestWifi": self._guest_wifi_snapshot(),
             "lights": [
                 {
                     "id": lt.id,
@@ -804,6 +875,12 @@ class RemoteCore:
                 "tempUnit": self.config.ui.temp_unit,
                 "weatherCity": self.config.ui.weather_city,
                 "dailyWallpaper": self.config.ui.daily_wallpaper,
+                "p1Host": self.config.household.p1_host,
+                "afvalPostcode": self.config.household.afval_postcode,
+                "afvalHouseNumber": self.config.household.afval_house_number,
+                "guestWifiSsid": self.config.household.guest_wifi_ssid,
+                "guestWifiPassword": self.config.household.guest_wifi_password,
+                "guestWifiSecurity": self.config.household.guest_wifi_security,
             },
             "weatherCities": list(WEATHER_CITIES.keys()),
             "isMockHw": self.hw.is_mock,
@@ -1075,6 +1152,33 @@ def build_qt_bridge(core: RemoteCore):
                     return_exceptions=True,
                 )
             self._core.submit(_all())
+
+        @pyqtSlot()
+        def discoverP1(self) -> None:
+            self._core.touch_activity()
+            async def _task():
+                ip = await self._core.energy.discover_p1()
+                if ip:
+                    self._core.config.household.p1_host = ip
+                    self._core.config.save(self._core.config_path)
+                    self._core.status_message = f"Found HomeWizard P1 at {ip}"
+                else:
+                    self._core.status_message = "No HomeWizard P1 found via mDNS; enter IP"
+                self._core._notify_ui()
+            self._core.submit(_task())
+
+        @pyqtSlot()
+        def refreshHousehold(self) -> None:
+            self._core.touch_activity()
+            async def _task():
+                await asyncio.gather(
+                    self._core.energy.refresh_prices(),
+                    self._core.energy.refresh_p1(),
+                    self._core.afval.refresh(),
+                    return_exceptions=True,
+                )
+                self._core._notify_ui()
+            self._core.submit(_task())
 
         @pyqtSlot()
         def refreshSysInfo(self) -> None:

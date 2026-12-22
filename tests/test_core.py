@@ -102,6 +102,39 @@ class TestLocalServices(unittest.TestCase):
         self.assertTrue(wet["rainComing"])
         self.assertIn("20 min", wet["rainAlertText"])
 
+        # Pure-Python Guest Wi-Fi QR SVG encoder + EnergyZero + Oude IJsselstreek Afvalkalender
+        import datetime
+        from yio_revival.backends.household_services import (
+            AfvalService,
+            EnergyAndP1Service,
+            build_wifi_qr_svg_uri,
+            _format_bits,
+        )
+        self.assertEqual(_format_bits(0), 0x77C4)
+        qr_uri = build_wifi_qr_svg_uri("SilvoldeGuest", "Welcome2026")
+        self.assertTrue(qr_uri.startswith("data:image/svg+xml;utf8,"))
+        self.assertGreater(len(qr_uri), 1000)
+
+        af = AfvalService.parse_kliko_calendar(
+            {"calendar": {"2026-12-23": {"papier": {"isException": False}}, "2026-12-28": {"gft+e": {"isException": False}}}},
+            today=datetime.date(2026, 12, 22),
+        )
+        self.assertTrue(af["reminderActive"])
+        self.assertEqual(af["reminderText"], "Tomorrow: Papier")
+
+        ez = EnergyAndP1Service.parse_energyzero_prices(
+            {
+                "all_in_with_vat": [
+                    {"start": "2026-12-22T12:00:00Z", "end": "2026-12-22T13:00:00Z", "price": {"value": "0.28"}},
+                    {"start": "2026-12-22T13:00:00Z", "end": "2026-12-22T14:00:00Z", "price": {"value": "0.14"}},
+                ]
+            },
+            now_utc=datetime.datetime(2026, 12, 22, 12, 30, tzinfo=datetime.timezone.utc),
+        )
+        self.assertTrue(ez["available"])
+        self.assertEqual(ez["currentPriceEur"], 0.28)
+        self.assertEqual(ez["cheapestPriceEur"], 0.14)
+
         sys_info = read_system_telemetry()
         for key in ("cpuPct", "memUsedMb", "memTotalMb", "swapUsedMb", "swapTotalMb", "socTempC", "ipAddr", "wifiDbm"):
             self.assertIn(key, sys_info)
