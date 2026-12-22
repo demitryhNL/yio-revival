@@ -66,7 +66,12 @@ Window {
     property string pinEntry: ""
     property bool showWifiModal: false
     property bool showNotesModal: false
+    property bool showWeatherModal: false
     property bool showNavMenu: false
+    function fmtTemp(c) {
+        var v = (c !== undefined && c !== null) ? Number(c) : 0
+        return (cfg && cfg.tempUnit === "F") ? (Math.round(v * 9 / 5 + 32) + "°F") : (Math.round(v) + "°C")
+    }
     property string requestedAppTool: ""
     property string selectedWifiSsid: ""
     property string wifiPassword: ""
@@ -346,6 +351,13 @@ Window {
                                         font.pixelSize: 12
                                     }
                                 }
+                                MouseArea {
+                                    anchors.fill: parent
+                                    onClicked: {
+                                        bridge.haptic("click")
+                                        root.showWeatherModal = true
+                                    }
+                                }
                             }
                             // Quick Notes Shortcut Pill on Home Page
                             Rectangle {
@@ -396,6 +408,13 @@ Window {
                                     color: "#e0f2fe"
                                     font.pixelSize: 12
                                     font.weight: Font.DemiBold
+                                }
+                            }
+                            MouseArea {
+                                anchors.fill: parent
+                                onClicked: {
+                                    bridge.haptic("click")
+                                    root.showWeatherModal = true
                                 }
                             }
                         }
@@ -2559,7 +2578,7 @@ Window {
         color: root.showNavMenu ? "#242a38" : root.accentColor
         border.width: 1
         border.color: root.showNavMenu ? "#475569" : "#ffffff"
-        visible: !dockClockOverlay.visible && !touchKeyboard.isOpen && root.remapButtonId === ""
+        visible: !dockClockOverlay.visible && !touchKeyboard.isOpen && root.remapButtonId === "" && !root.showWeatherModal && !root.showNotesModal
 
         MaterialIcon {
             anchors.centerIn: parent
@@ -2656,6 +2675,7 @@ Window {
                                 root.showPinModal = false
                                 root.showWifiModal = false
                                 root.showNotesModal = false
+                                root.showWeatherModal = false
                                 root.remapButtonId = ""
                                 touchKeyboard.userHidden = true
                                 if (modelData.idx === 3 && appsTabLoader.item) {
@@ -2878,6 +2898,347 @@ Window {
                                 border.color: sel ? root.accentColor : "#2a2f3d"
                                 Text { anchors.centerIn: parent; text: modelData.lbl; color: sel ? "#0b0e14" : "#e2e8f0"; font.pixelSize: 12; font.weight: Font.Medium }
                                 MouseArea { anchors.fill: parent; onClicked: btnRemapOverlay.pickAction(modelData.val) }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // =========================================================================
+    // WEATHER DETAIL OVERLAY (Opened by tapping Home Weather or Rain Pill)
+    // =========================================================================
+    Rectangle {
+        id: weatherOverlay
+        anchors.fill: parent
+        color: "#111318"
+        visible: root.showWeatherModal
+        z: 42
+
+        property var w: root.ui.weather || ({})
+
+        // Absorb all touches so underlying Home controls can never be triggered
+        MouseArea { anchors.fill: parent }
+
+        ColumnLayout {
+            anchors.fill: parent
+            anchors.margins: 16
+            spacing: 10
+
+            // Header bar
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 8
+                MaterialIcon { name: weatherOverlay.w.icon || "partly_cloudy"; size: 26; color: "#fde68a" }
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    spacing: 0
+                    Text {
+                        text: (root.cfg.weatherCity || weatherOverlay.w.city || "Doetinchem")
+                        color: "#ffffff"
+                        font.pixelSize: 20
+                        font.weight: Font.Bold
+                        elide: Text.ElideRight
+                        Layout.fillWidth: true
+                    }
+                    Text {
+                        text: (weatherOverlay.w.condition || "Partly Cloudy") + " • Open-Meteo & Buienradar"
+                        color: "#8891a2"
+                        font.pixelSize: 11
+                        elide: Text.ElideRight
+                        Layout.fillWidth: true
+                    }
+                }
+                Rectangle {
+                    width: 36; height: 36; radius: 12
+                    color: "#1c202a"; border.color: "#2a2f3d"
+                    MaterialIcon { anchors.centerIn: parent; name: "refresh"; size: 20; color: root.accentColor }
+                    MouseArea { anchors.fill: parent; onClicked: bridge.refreshWeather() }
+                }
+                Button { text: "Done"; onClicked: root.showWeatherModal = false }
+            }
+
+            // Quick City Switcher (Doetinchem | Ede | Silvolde)
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 8
+                Repeater {
+                    model: root.cachedCities
+                    delegate: Rectangle {
+                        Layout.fillWidth: true
+                        Layout.preferredHeight: 32
+                        radius: 10
+                        property bool active: (root.cfg.weatherCity || "Doetinchem") === modelData
+                        color: active ? root.accentColor : "#1c202a"
+                        border.color: active ? root.accentColor : "#2a2f3d"
+                        Text {
+                            anchors.centerIn: parent
+                            text: modelData
+                            color: active ? "#0b0e14" : "#cbd5e1"
+                            font.pixelSize: 12
+                            font.weight: Font.DemiBold
+                        }
+                        MouseArea {
+                            anchors.fill: parent
+                            onClicked: bridge.updateSetting("ui", "weather_city", modelData)
+                        }
+                    }
+                }
+            }
+
+            // Scrollable Weather Details Body
+            Flickable {
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                clip: true
+                contentWidth: width
+                contentHeight: weatherDetailCol.implicitHeight + 24
+                boundsBehavior: Flickable.StopAtBounds
+
+                ColumnLayout {
+                    id: weatherDetailCol
+                    width: parent.width
+                    spacing: 12
+
+                    // Hero Current Temperature Card
+                    Rectangle {
+                        Layout.fillWidth: true
+                        Layout.preferredHeight: heroWCol.implicitHeight + 28
+                        radius: 22
+                        color: "#19202e"
+                        border.color: "#2a3548"
+
+                        RowLayout {
+                            id: heroWCol
+                            anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top
+                            anchors.margins: 14
+                            spacing: 14
+
+                            MaterialIcon {
+                                name: weatherOverlay.w.icon || "partly_cloudy"
+                                size: 62
+                                color: "#fde68a"
+                            }
+                            ColumnLayout {
+                                Layout.fillWidth: true
+                                spacing: 2
+                                Text {
+                                    text: root.fmtTemp(weatherOverlay.w.tempC !== undefined ? weatherOverlay.w.tempC : 7)
+                                    color: "#ffffff"
+                                    font.pixelSize: 44
+                                    font.weight: Font.Bold
+                                }
+                                Text {
+                                    text: "Feels like " + root.fmtTemp(weatherOverlay.w.feelsC !== undefined ? weatherOverlay.w.feelsC : 5)
+                                        + "  •  H " + root.fmtTemp(weatherOverlay.w.highC !== undefined ? weatherOverlay.w.highC : 9)
+                                        + " / L " + root.fmtTemp(weatherOverlay.w.lowC !== undefined ? weatherOverlay.w.lowC : 3)
+                                    color: "#cbd5e1"
+                                    font.pixelSize: 13
+                                }
+                            }
+                        }
+                    }
+
+                    // Buienradar 2-Hour Rain Card
+                    Rectangle {
+                        Layout.fillWidth: true
+                        Layout.preferredHeight: brCardCol.implicitHeight + 26
+                        radius: 20
+                        color: weatherOverlay.w.rainComing ? "#102336" : "#1c202a"
+                        border.color: weatherOverlay.w.rainComing ? "#38bdf8" : "#2a2f3d"
+
+                        ColumnLayout {
+                            id: brCardCol
+                            anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top
+                            anchors.margins: 13
+                            spacing: 8
+
+                            RowLayout {
+                                Layout.fillWidth: true
+                                spacing: 6
+                                MaterialIcon {
+                                    name: weatherOverlay.w.rainComing ? "rainy" : "wb_sunny"
+                                    size: 18
+                                    color: weatherOverlay.w.rainComing ? "#38bdf8" : "#34d399"
+                                }
+                                Text {
+                                    text: "Buienradar • Next 2 Hours"
+                                    color: "#ffffff"
+                                    font.pixelSize: 14
+                                    font.weight: Font.DemiBold
+                                }
+                                Item { Layout.fillWidth: true }
+                                Text {
+                                    text: weatherOverlay.w.rainComing
+                                        ? ((weatherOverlay.w.rainAlertText || "Rain expected") + (weatherOverlay.w.rainPeakMm ? (" • Peak " + weatherOverlay.w.rainPeakMm + " mm/h") : ""))
+                                        : "Dry for next 2h"
+                                    color: weatherOverlay.w.rainComing ? "#7dd3fc" : "#34d399"
+                                    font.pixelSize: 12
+                                    font.weight: Font.DemiBold
+                                }
+                            }
+
+                            RowLayout {
+                                Layout.fillWidth: true
+                                Layout.preferredHeight: 54
+                                spacing: 4
+                                visible: (weatherOverlay.w.rainBars || []).length > 0
+                                Repeater {
+                                    model: weatherOverlay.w.rainBars || []
+                                    delegate: ColumnLayout {
+                                        Layout.fillWidth: true
+                                        Layout.fillHeight: true
+                                        spacing: 2
+                                        Item { Layout.fillHeight: true }
+                                        Rectangle {
+                                            Layout.fillWidth: true
+                                            Layout.preferredHeight: Math.max(4, Math.min(36, Math.round((Number(modelData.mm || 0) / 5.0) * 36)))
+                                            radius: 4
+                                            color: Number(modelData.mm || 0) >= 0.1 ? "#38bdf8" : "#263042"
+                                        }
+                                        Text {
+                                            Layout.alignment: Qt.AlignHCenter
+                                            text: (index % 3 === 0) ? (modelData.time || "") : ""
+                                            color: "#8891a2"
+                                            font.pixelSize: 9
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // 2x3 Detailed Metrics Grid
+                    GridLayout {
+                        Layout.fillWidth: true
+                        columns: 3
+                        columnSpacing: 8
+                        rowSpacing: 8
+
+                        Repeater {
+                            model: [
+                                { ico: "air",        col: "#38bdf8", lbl: "Wind",      val: (weatherOverlay.w.windKmh || 0) + " km/h", sub: "Gusts " + (weatherOverlay.w.windGustKmh || weatherOverlay.w.windKmh || 0) },
+                                { ico: "water_drop", col: "#60a5fa", lbl: "Humidity",  val: (weatherOverlay.w.humidityPct || 0) + "%",  sub: "Rain " + (weatherOverlay.w.rainChance || 0) + "%" },
+                                { ico: "monitoring", col: "#a78bfa", lbl: "Pressure",  val: (weatherOverlay.w.pressureHpa || 1013) + "", sub: "hPa" },
+                                { ico: "wb_sunny",   col: "#f59e0b", lbl: "Sunrise",   val: weatherOverlay.w.sunrise || "--:--",        sub: "Local" },
+                                { ico: "bedtime",    col: "#fb923c", lbl: "Sunset",    val: weatherOverlay.w.sunset || "--:--",         sub: "Local" },
+                                { ico: "weather",    col: "#34d399", lbl: "UV Max",    val: String(weatherOverlay.w.uvMax !== undefined ? weatherOverlay.w.uvMax : 0), sub: "Today" }
+                            ]
+                            delegate: Rectangle {
+                                Layout.fillWidth: true
+                                Layout.preferredHeight: 74
+                                radius: 16
+                                color: "#1c202a"
+                                border.color: "#2a2f3d"
+                                ColumnLayout {
+                                    anchors.fill: parent
+                                    anchors.margins: 10
+                                    spacing: 2
+                                    RowLayout {
+                                        spacing: 4
+                                        MaterialIcon { name: modelData.ico; size: 15; color: modelData.col }
+                                        Text { text: modelData.lbl; color: "#8891a2"; font.pixelSize: 11 }
+                                    }
+                                    Text { text: modelData.val; color: "#ffffff"; font.pixelSize: 15; font.weight: Font.Bold; elide: Text.ElideRight; Layout.fillWidth: true }
+                                    Text { text: modelData.sub; color: "#94a3b8"; font.pixelSize: 10; elide: Text.ElideRight; Layout.fillWidth: true }
+                                }
+                            }
+                        }
+                    }
+
+                    // Hourly Forecast Strip
+                    Rectangle {
+                        Layout.fillWidth: true
+                        Layout.preferredHeight: 132
+                        radius: 20
+                        color: "#1c202a"
+                        border.color: "#2a2f3d"
+
+                        ColumnLayout {
+                            anchors.fill: parent
+                            anchors.margins: 12
+                            spacing: 8
+                            Text { text: "HOURLY FORECAST"; color: "#8891a2"; font.pixelSize: 11; font.letterSpacing: 0.8 }
+                            Flickable {
+                                Layout.fillWidth: true
+                                Layout.fillHeight: true
+                                clip: true
+                                contentWidth: hourlyRow.implicitWidth
+                                contentHeight: height
+                                boundsBehavior: Flickable.StopAtBounds
+
+                                Row {
+                                    id: hourlyRow
+                                    spacing: 8
+                                    Repeater {
+                                        model: weatherOverlay.w.hourly || []
+                                        delegate: Rectangle {
+                                            width: 66
+                                            height: 84
+                                            radius: 14
+                                            color: index === 0 ? root.hexAlpha(root.accentColor, 0.22) : "#12151c"
+                                            border.color: index === 0 ? root.accentColor : "#262c3a"
+                                            Column {
+                                                anchors.centerIn: parent
+                                                spacing: 3
+                                                Text { anchors.horizontalCenter: parent.horizontalCenter; text: modelData.hour || ""; color: "#cbd5e1"; font.pixelSize: 11; font.weight: Font.DemiBold }
+                                                MaterialIcon { anchors.horizontalCenter: parent.horizontalCenter; name: modelData.icon || "cloud"; size: 20; color: "#fde68a" }
+                                                Text { anchors.horizontalCenter: parent.horizontalCenter; text: root.fmtTemp(modelData.temp); color: "#ffffff"; font.pixelSize: 13; font.weight: Font.Bold }
+                                                Text { anchors.horizontalCenter: parent.horizontalCenter; text: (modelData.rain || 0) + "%"; color: (modelData.rain || 0) >= 35 ? "#38bdf8" : "#64748b"; font.pixelSize: 10 }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // 5-Day Forecast Card
+                    Rectangle {
+                        Layout.fillWidth: true
+                        Layout.preferredHeight: dailyCardCol.implicitHeight + 26
+                        radius: 20
+                        color: "#1c202a"
+                        border.color: "#2a2f3d"
+
+                        ColumnLayout {
+                            id: dailyCardCol
+                            anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top
+                            anchors.margins: 13
+                            spacing: 8
+                            Text { text: "5-DAY FORECAST"; color: "#8891a2"; font.pixelSize: 11; font.letterSpacing: 0.8 }
+                            Repeater {
+                                model: weatherOverlay.w.daily || []
+                                delegate: Rectangle {
+                                    Layout.fillWidth: true
+                                    Layout.preferredHeight: 40
+                                    radius: 12
+                                    color: "#12151c"
+                                    RowLayout {
+                                        anchors.fill: parent
+                                        anchors.leftMargin: 12
+                                        anchors.rightMargin: 12
+                                        spacing: 10
+                                        Text {
+                                            text: modelData.day || ""
+                                            color: index === 0 ? "#ffffff" : "#cbd5e1"
+                                            font.pixelSize: 13
+                                            font.weight: index === 0 ? Font.Bold : Font.Medium
+                                            Layout.preferredWidth: 56
+                                        }
+                                        MaterialIcon { name: modelData.icon || "cloud"; size: 20; color: "#fde68a" }
+                                        Row {
+                                            spacing: 3
+                                            MaterialIcon { anchors.verticalCenter: parent.verticalCenter; name: "water_drop"; size: 13; color: "#38bdf8" }
+                                            Text { anchors.verticalCenter: parent.verticalCenter; text: (modelData.rain || 0) + "%"; color: "#7dd3fc"; font.pixelSize: 12 }
+                                        }
+                                        Item { Layout.fillWidth: true }
+                                        Text { text: root.fmtTemp(modelData.minC); color: "#94a3b8"; font.pixelSize: 13 }
+                                        Text { text: "/"; color: "#475569"; font.pixelSize: 12 }
+                                        Text { text: root.fmtTemp(modelData.maxC); color: "#ffffff"; font.pixelSize: 13; font.weight: Font.Bold }
+                                    }
+                                }
                             }
                         }
                     }

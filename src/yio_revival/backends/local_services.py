@@ -185,7 +185,7 @@ WMO_WEATHER = {
 
 
 class WeatherService:
-    """Lightweight Open-Meteo weather fetcher with clean offline fallback."""
+    """Lightweight Open-Meteo + Buienradar weather fetcher with clean offline fallback."""
 
     def __init__(self, latitude: float = 51.9650, longitude: float = 6.2889, city: str = "Doetinchem", mock: bool = False) -> None:
         self.latitude = latitude
@@ -196,13 +196,22 @@ class WeatherService:
             "city": city,
             "tempC": 7,
             "feelsC": 4,
+            "highC": 9,
+            "lowC": 3,
             "condition": "Partly Cloudy",
             "icon": "partly_cloudy",
             "rainChance": 25,
+            "humidityPct": 78,
             "windKmh": 18,
+            "windGustKmh": 29,
+            "pressureHpa": 1014,
+            "uvMax": 1.4,
+            "sunrise": "08:42",
+            "sunset": "16:29",
             "rainComing": False,
             "rainAlertText": "",
             "rainPeakMm": 0.0,
+            "rainBars": [],
             "hourly": [
                 {"hour": "Now", "temp": 7, "rain": 20, "icon": "partly_cloudy"},
                 {"hour": "+1h", "temp": 7, "rain": 35, "icon": "rainy"},
@@ -211,11 +220,18 @@ class WeatherService:
                 {"hour": "+4h", "temp": 5, "rain": 15, "icon": "cloud"},
                 {"hour": "+5h", "temp": 5, "rain": 10, "icon": "cloud"},
             ],
+            "daily": [
+                {"day": "Today", "minC": 3, "maxC": 9, "rain": 40, "icon": "partly_cloudy"},
+                {"day": "Wed",   "minC": 2, "maxC": 8, "rain": 65, "icon": "rainy"},
+                {"day": "Thu",   "minC": 1, "maxC": 7, "rain": 20, "icon": "cloud"},
+                {"day": "Fri",   "minC": 0, "maxC": 6, "rain": 10, "icon": "wb_sunny"},
+                {"day": "Sat",   "minC": 2, "maxC": 8, "rain": 35, "icon": "partly_cloudy"},
+            ],
         }
 
     @staticmethod
     def parse_buienradar_text(raw_text: str) -> dict[str, Any]:
-        """Parse Buienradar 2-hour `RRR|HH:MM` (5-min step) forecast into a compact alert dict."""
+        """Parse Buienradar 2-hour `RRR|HH:MM` (5-min step) forecast into alert + compact bar graph."""
         slots: list[tuple[int, str, float]] = []
         for idx, line in enumerate(raw_text.splitlines()):
             line = line.strip()
@@ -229,9 +245,16 @@ class WeatherService:
             mm_h = 0.0 if val <= 0 else round(10.0 ** ((val - 109.0) / 32.0), 2)
             slots.append((idx * 5, time_s.strip(), mm_h))
 
+        # Downsample 24x5-min slots into 12x10-min bars for crisp 480px rendering
+        bars: list[dict[str, Any]] = []
+        for i in range(0, min(24, len(slots)), 2):
+            chunk = slots[i : i + 2]
+            peak = round(max(s[2] for s in chunk), 2)
+            bars.append({"time": chunk[0][1], "mm": peak})
+
         rain_slots = [s for s in slots if s[2] >= 0.1]
         if not rain_slots:
-            return {"rainComing": False, "rainAlertText": "", "rainPeakMm": 0.0}
+            return {"rainComing": False, "rainAlertText": "", "rainPeakMm": 0.0, "rainBars": bars}
 
         first_min, first_time, first_mm = rain_slots[0]
         peak_mm = round(max(s[2] for s in rain_slots), 1)
@@ -239,20 +262,22 @@ class WeatherService:
             label = f"Rain now • {first_mm:.1f} mm/h" if first_mm >= 0.3 else "Light rain now"
         else:
             label = f"Rain in {first_min} min ({first_time})"
-        return {"rainComing": True, "rainAlertText": label, "rainPeakMm": peak_mm}
+        return {"rainComing": True, "rainAlertText": label, "rainPeakMm": peak_mm, "rainBars": bars}
 
     async def refresh(self) -> dict[str, Any]:
         if self.mock:
             return self.data
         try:
+            from datetime import datetime
             import aiohttp
 
             om_url = (
                 "https://api.open-meteo.com/v1/forecast"
                 f"?latitude={self.latitude}&longitude={self.longitude}"
-                "&current=temperature_2m,apparent_temperature,weather_code,wind_speed_10m"
+                "&current=temperature_2m,apparent_temperature,relative_humidity_2m,weather_code,wind_speed_10m,wind_gusts_10m,pressure_msl"
                 "&hourly=temperature_2m,precipitation_probability,weather_code"
-                "&forecast_days=1&timezone=auto"
+                "&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,sunrise,sunset,uv_index_max"
+                "&forecast_days=5&timezone=auto"
             )
             br_url = f"https://gpsgadget.buienradar.nl/data/raintext/?lat={self.latitude:.2f}&lon={self.longitude:.2f}"
 
@@ -260,10 +285,11 @@ class WeatherService:
                 "rainComing": self.data.get("rainComing", False),
                 "rainAlertText": self.data.get("rainAlertText", ""),
                 "rainPeakMm": self.data.get("rainPeakMm", 0.0),
+                "rainBars": self.data.get("rainBars", []),
             }
 
             async with aiohttp.ClientSession() as session:
-                async with session.get(om_url, timeout=6) as resp:
+                async with session.get(om_url, timeout=7) as resp:
                     if resp.status != 200:
                         return self.data
                     raw = await resp.json()
@@ -278,21 +304,62 @@ class WeatherService:
             cur = raw.get("current", {})
             wcode = int(cur.get("weather_code", 2))
             cond, icon = WMO_WEATHER.get(wcode, ("Cloudy", "cloud"))
+
             hourly = raw.get("hourly", {})
             times = hourly.get("time", [])
             temps = hourly.get("temperature_2m", [])
             rains = hourly.get("precipitation_probability", [])
             codes = hourly.get("weather_code", [])
 
+            # Align hourly forecast to the current local hour instead of 00:00
+            cur_hour_prefix = str(cur.get("time", ""))[:13]
+            start_idx = 0
+            if cur_hour_prefix:
+                for i, t in enumerate(times):
+                    if str(t)[:13] >= cur_hour_prefix:
+                        start_idx = i
+                        break
+
             slots = []
-            for idx in range(min(6, len(times), len(temps), len(rains), len(codes))):
+            end_idx = min(start_idx + 8, len(times), len(temps), len(rains), len(codes))
+            for idx in range(start_idx, end_idx):
                 _, hicon = WMO_WEATHER.get(int(codes[idx]), ("Cloudy", "cloud"))
                 slots.append(
                     {
-                        "hour": str(times[idx])[-5:],
+                        "hour": "Now" if idx == start_idx else str(times[idx])[-5:],
                         "temp": int(round(float(temps[idx]))),
-                        "rain": int(rains[idx]),
+                        "rain": int(rains[idx] or 0),
                         "icon": hicon,
+                    }
+                )
+
+            daily = raw.get("daily", {})
+            d_dates = daily.get("time", [])
+            d_codes = daily.get("weather_code", [])
+            d_max = daily.get("temperature_2m_max", [])
+            d_min = daily.get("temperature_2m_min", [])
+            d_rain = daily.get("precipitation_probability_max", [])
+            d_rise = daily.get("sunrise", [])
+            d_set = daily.get("sunset", [])
+            d_uv = daily.get("uv_index_max", [])
+
+            day_names = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+            daily_slots = []
+            for idx in range(min(5, len(d_dates), len(d_codes), len(d_max), len(d_min))):
+                _, dicon = WMO_WEATHER.get(int(d_codes[idx]), ("Cloudy", "cloud"))
+                lbl = "Today" if idx == 0 else str(d_dates[idx])[-5:]
+                if idx > 0:
+                    try:
+                        lbl = day_names[datetime.strptime(str(d_dates[idx]), "%Y-%m-%d").weekday()]
+                    except ValueError:
+                        pass
+                daily_slots.append(
+                    {
+                        "day": lbl,
+                        "minC": int(round(float(d_min[idx]))),
+                        "maxC": int(round(float(d_max[idx]))),
+                        "rain": int(d_rain[idx] or 0) if idx < len(d_rain) else 0,
+                        "icon": dicon,
                     }
                 )
 
@@ -300,14 +367,24 @@ class WeatherService:
                 "city": self.city,
                 "tempC": int(round(float(cur.get("temperature_2m", 7)))),
                 "feelsC": int(round(float(cur.get("apparent_temperature", 5)))),
+                "highC": daily_slots[0]["maxC"] if daily_slots else int(round(float(cur.get("temperature_2m", 7)))),
+                "lowC": daily_slots[0]["minC"] if daily_slots else int(round(float(cur.get("temperature_2m", 7)))),
                 "condition": cond,
                 "icon": icon,
                 "rainChance": slots[0]["rain"] if slots else 0,
+                "humidityPct": int(round(float(cur.get("relative_humidity_2m", 75)))),
                 "windKmh": int(round(float(cur.get("wind_speed_10m", 10)))),
+                "windGustKmh": int(round(float(cur.get("wind_gusts_10m", cur.get("wind_speed_10m", 10))))),
+                "pressureHpa": int(round(float(cur.get("pressure_msl", 1013)))),
+                "uvMax": round(float(d_uv[0]), 1) if d_uv else 0.0,
+                "sunrise": str(d_rise[0])[-5:] if d_rise else "",
+                "sunset": str(d_set[0])[-5:] if d_set else "",
                 "rainComing": rain_info["rainComing"],
                 "rainAlertText": rain_info["rainAlertText"],
                 "rainPeakMm": rain_info["rainPeakMm"],
+                "rainBars": rain_info["rainBars"],
                 "hourly": slots or self.data["hourly"],
+                "daily": daily_slots or self.data["daily"],
             }
         except Exception as exc:
             log.debug("Open-Meteo weather fetch skipped/offline: %s", exc)

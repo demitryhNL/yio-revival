@@ -505,9 +505,10 @@ class RemoteCore:
                     self.weather.city = city
                     self.weather.latitude = lat
                     self.weather.longitude = lon
-                    self.submit(self.weather.refresh())
+                    self.weather.data["city"] = city
+                    self.refresh_weather()
             elif key == "default_tab":
-                self.config.ui.default_tab = max(0, min(5, int(value)))
+                self.config.ui.default_tab = max(0, min(4, int(value)))
             elif key == "daily_wallpaper" and bool(value):
                 self.submit(self.wallpaper.refresh(day_offset=0))
         elif section == "household":
@@ -670,6 +671,13 @@ class RemoteCore:
     def refresh_wallpaper(self, day_offset: int = 0) -> None:
         async def _task() -> None:
             await self.wallpaper.refresh(day_offset=day_offset)
+            self._notify_ui()
+
+        self.submit(_task())
+
+    def refresh_weather(self) -> None:
+        async def _task() -> None:
+            await self.weather.refresh()
             self._notify_ui()
 
         self.submit(_task())
@@ -978,7 +986,8 @@ def build_qt_bridge(core: RemoteCore):
         @pyqtSlot()
         def refreshWeather(self) -> None:
             self._core.touch_activity()
-            self._core.submit(self._core.weather.refresh())
+            self._core.hw.haptic("click")
+            self._core.refresh_weather()
 
         @pyqtSlot(int)
         def refreshWallpaper(self, day_offset: int) -> None:
