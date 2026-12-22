@@ -18,21 +18,20 @@ Window {
     property var cachedRooms: []
     property var cachedNotes: []
     property var cachedCities: ["Doetinchem", "Ede", "Silvolde"]
-    property string _sigLights: ""
-    property string _sigRooms: ""
-    property string _sigNotes: ""
-    property string _sigCities: ""
+    property int _revLights: -1
+    property int _revRooms: -1
+    property int _revNotes: -1
+    property bool _citiesLoaded: false
 
     function syncCachedLists() {
         var st = root.ui || ({})
-        var l = st.lights || [], ls = JSON.stringify(l)
-        if (ls !== _sigLights) { _sigLights = ls; cachedLights = l }
-        var r = st.rooms || [], rs = JSON.stringify(r)
-        if (rs !== _sigRooms) { _sigRooms = rs; cachedRooms = r }
-        var nt = st.notes || [], nts = JSON.stringify(nt)
-        if (nts !== _sigNotes) { _sigNotes = nts; cachedNotes = nt }
-        var wc = st.weatherCities || ["Doetinchem", "Ede", "Silvolde"], wcs = JSON.stringify(wc)
-        if (wcs !== _sigCities) { _sigCities = wcs; cachedCities = wc }
+        var lr = st.lightsRev || 0
+        if (lr !== _revLights) { _revLights = lr; cachedLights = st.lights || [] }
+        var rr = st.roomsRev || 0
+        if (rr !== _revRooms) { _revRooms = rr; cachedRooms = st.rooms || [] }
+        var nr = st.notesRev || 0
+        if (nr !== _revNotes) { _revNotes = nr; cachedNotes = st.notes || [] }
+        if (!_citiesLoaded && st.weatherCities) { _citiesLoaded = true; cachedCities = st.weatherCities }
     }
 
     Connections {
@@ -373,7 +372,7 @@ Window {
                                     color: (root.ui.media && root.ui.media.accentHex) ? root.ui.media.accentHex : "#ef4444"
                                     MaterialIcon {
                                         anchors.centerIn: parent
-                                        name: "tv"
+                                        name: (root.ui.media && root.ui.media.kind === "music") ? "music" : "tv"
                                         size: 24; color: "#ffffff"
                                     }
                                 }
@@ -490,7 +489,7 @@ Window {
                             Button {
                                 text: "Open Setup to Pair Hue"
                                 Layout.alignment: Qt.AlignHCenter
-                                onClicked: root.currentTab = 3
+                                onClicked: root.currentTab = 4
                             }
                         }
                     }
@@ -1024,12 +1023,27 @@ Window {
             }
 
             // -----------------------------------------------------------------
-            // TAB 3: SETUP & PAIRING (Wi-Fi + Hue + Android TV + Settings)
+            // TAB 3: YOUTUBE MUSIC (Lazy-loaded via Loader for instant Pi Zero W boot)
+            // -----------------------------------------------------------------
+            Loader {
+                id: musicTabLoader
+                anchors.fill: parent
+                visible: root.currentTab === 3
+                active: root.currentTab === 3 || item !== null
+                source: "MusicTab.qml"
+                onLoaded: {
+                    item.ui = Qt.binding(function() { return root.ui })
+                    item.accentColor = Qt.binding(function() { return root.accentColor })
+                }
+            }
+
+            // -----------------------------------------------------------------
+            // TAB 4: SETUP & PAIRING (Wi-Fi + Hue + Android TV + Settings)
             // -----------------------------------------------------------------
             Flickable {
                 anchors.fill: parent
                 anchors.margins: 16
-                visible: root.currentTab === 3
+                visible: root.currentTab === 4
                 contentWidth: width
                 contentHeight: setupCol.implicitHeight + 24
                 boundsBehavior: Flickable.StopAtBounds
@@ -1577,7 +1591,7 @@ Window {
                                             { idx: 0, lbl: "Home",   ico: "home" },
                                             { idx: 1, lbl: "Lights", ico: "lightbulb" },
                                             { idx: 2, lbl: "TV",     ico: "tv" },
-                                            { idx: 3, lbl: "Setup",  ico: "settings" }
+                                            { idx: 3, lbl: "Music",  ico: "music" }
                                         ]
                                         delegate: Rectangle {
                                             Layout.fillWidth: true; Layout.preferredHeight: 34; radius: 10
@@ -2051,7 +2065,7 @@ Window {
         }
 
         // =====================================================================
-        // BOTTOM 4-TAB NAVIGATION BAR (Home | Lights | TV | Setup)
+        // BOTTOM 5-TAB NAVIGATION BAR (Home | Lights | TV | Music | Setup)
         // =====================================================================
         Rectangle {
             Layout.fillWidth: true
@@ -2070,7 +2084,8 @@ Window {
                         { idx: 0, icon: "home",      label: "Home" },
                         { idx: 1, icon: "lightbulb", label: "Lights" },
                         { idx: 2, icon: "tv",        label: "TV" },
-                        { idx: 3, icon: "settings",  label: "Setup" }
+                        { idx: 3, icon: "music",     label: "Music" },
+                        { idx: 4, icon: "settings",  label: "Setup" }
                     ]
                     delegate: Rectangle {
                         Layout.fillWidth: true

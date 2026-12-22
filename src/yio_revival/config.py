@@ -66,9 +66,21 @@ class UiConfig:
 
 
 @dataclass
+class MusicConfig:
+    active_target: str = "heos"       # cast | heos | bluetooth
+    cast_name: str = ""
+    heos_host: str = ""
+    heos_pid: int = 0
+    heos_name: str = "HEOS Soundbar"
+    bt_mac: str = ""
+    bt_name: str = ""
+
+
+@dataclass
 class AppConfig:
     hue: HueConfig = field(default_factory=HueConfig)
     tv: TvConfig = field(default_factory=TvConfig)
+    music: MusicConfig = field(default_factory=MusicConfig)
     hardware: HardwareConfig = field(default_factory=HardwareConfig)
     ui: UiConfig = field(default_factory=UiConfig)
 
@@ -94,6 +106,7 @@ class AppConfig:
         for section_name, section_obj in (
             ("hue", self.hue),
             ("tv", self.tv),
+            ("music", self.music),
             ("hardware", self.hardware),
             ("ui", self.ui),
         ):

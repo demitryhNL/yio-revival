@@ -25,7 +25,7 @@ dtoverlay=goodix
 # Hardware PWM on BCM GPIO 12 (ALT0 = PWM0) for flicker-free LCD backlight
 dtoverlay=pwm,pin=12,func=4
 
-# Keep Pi Zero W boot fast and framebuffer-friendly
+# Keep Pi Zero W boot fast and free +64 MB RAM (linuxfb software rendering doesn't need 128 MB GPU split)
 boot_delay=0
 disable_splash=1
-gpu_mem=128
+gpu_mem=64

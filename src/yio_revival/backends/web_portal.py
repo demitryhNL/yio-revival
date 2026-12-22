@@ -188,6 +188,81 @@ class WebPortalServer:
             core._notify_ui()
             return web.json_response({"ok": ok, "message": msg, "state": core.snapshot()})
 
+        # --- YouTube Music & Multi-Target Cast (Android TV Cast / HEOS / Bluetooth) ---
+        async def post_music_login(request):
+            body = await request.json()
+            ok, msg = await core.music.login(str(body.get("account", "")), str(body.get("credential", "")))
+            return web.json_response({"ok": ok, "message": msg, "state": core.snapshot()})
+
+        async def post_music_logout(_request):
+            await core.music.logout()
+            return web.json_response({"ok": True, "message": "Signed out", "state": core.snapshot()})
+
+        async def post_music_search(request):
+            body = await request.json()
+            await core.music.search(str(body.get("query", "")), str(body.get("filter", "songs")))
+            return web.json_response({"ok": True, "state": core.snapshot()})
+
+        async def post_music_play(request):
+            body = await request.json()
+            await core.music.play_track_by_id(str(body.get("track_id", "")))
+            return web.json_response({"ok": True, "state": core.snapshot()})
+
+        async def post_music_target(request):
+            body = await request.json()
+            kind = str(body.get("target", "heos"))
+            dev = str(body.get("device_id", ""))
+            core.config.music.active_target = kind
+            if kind == "cast" and dev:
+                core.config.music.cast_name = dev
+            elif kind == "bluetooth" and dev:
+                core.config.music.bt_mac = dev
+            core.config.save(core.config_path)
+            await core.music.select_target(kind, dev)
+            return web.json_response({"ok": True, "state": core.snapshot()})
+
+        async def post_music_discover_cast(_request):
+            devs = await core.music.discover_cast()
+            return web.json_response({"ok": True, "devices": devs, "message": f"Found {len(devs)} Cast device(s)", "state": core.snapshot()})
+
+        async def post_music_discover_heos(_request):
+            ip = await core.music.discover_heos()
+            if ip:
+                core.config.music.heos_host = ip
+                core.config.save(core.config_path)
+            return web.json_response({"ok": bool(ip), "ip": ip, "message": f"Found HEOS: {ip}" if ip else "No HEOS found", "state": core.snapshot()})
+
+        async def post_music_connect_heos(request):
+            body = await request.json()
+            host = str(body.get("host", "")).strip()
+            ok, msg = await core.music.connect_heos(host)
+            if ok:
+                core.config.music.heos_host = host
+                core.config.music.heos_pid = core.music.heos_pid
+                core.config.music.heos_name = core.music.heos_name
+                core.config.save(core.config_path)
+            return web.json_response({"ok": ok, "message": msg, "state": core.snapshot()})
+
+        async def post_music_scan_bt(_request):
+            devs = await core.music.scan_bluetooth()
+            return web.json_response({"ok": True, "devices": devs, "message": f"Found {len(devs)} Bluetooth device(s)", "state": core.snapshot()})
+
+        async def post_music_connect_bt(request):
+            body = await request.json()
+            mac = str(body.get("mac", "")).strip()
+            ok, msg = await core.music.connect_bluetooth(mac)
+            if ok:
+                core.config.music.bt_mac = core.music.bt_mac
+                core.config.music.bt_name = core.music.bt_name
+                core.config.music.active_target = "bluetooth"
+                core.config.save(core.config_path)
+            return web.json_response({"ok": ok, "message": msg, "state": core.snapshot()})
+
+        async def post_music_volume(request):
+            body = await request.json()
+            await core.music.set_volume(int(body.get("level", 40)))
+            return web.json_response({"ok": True, "state": core.snapshot()})
+
         # --- Notes ---
         async def get_notes(_request):
             return web.json_response({"notes": core.notes.as_list()})
@@ -228,7 +303,7 @@ class WebPortalServer:
             return web.json_response({"ok": True, "state": core.snapshot()})
 
         app = web.Application()
-        for route in ("/", "/connections", "/settings", "/notes", "/system"):
+        for route in ("/", "/music", "/connections", "/settings", "/notes", "/system"):
             app.router.add_get(route, serve_spa)
 
         app.router.add_get("/api/state", get_state)
@@ -258,6 +333,17 @@ class WebPortalServer:
 
         app.router.add_post("/api/wifi/scan", post_wifi_scan)
         app.router.add_post("/api/wifi/connect", post_wifi_connect)
+        app.router.add_post("/api/music/login", post_music_login)
+        app.router.add_post("/api/music/logout", post_music_logout)
+        app.router.add_post("/api/music/search", post_music_search)
+        app.router.add_post("/api/music/play", post_music_play)
+        app.router.add_post("/api/music/target", post_music_target)
+        app.router.add_post("/api/music/cast/discover", post_music_discover_cast)
+        app.router.add_post("/api/music/heos/discover", post_music_discover_heos)
+        app.router.add_post("/api/music/heos/connect", post_music_connect_heos)
+        app.router.add_post("/api/music/bt/scan", post_music_scan_bt)
+        app.router.add_post("/api/music/bt/connect", post_music_connect_bt)
+        app.router.add_post("/api/music/volume", post_music_volume)
         app.router.add_get("/api/notes", get_notes)
         app.router.add_post("/api/notes", post_notes)
         app.router.add_post("/api/notes/{id}/toggle", toggle_note)
@@ -418,6 +504,7 @@ function mi(name,size,color){size=size||20;const k=MI_EMOJI[name]||(MI_PATHS[nam
 document.getElementById('brand-ico').innerHTML = mi('tune', 22, 'var(--accent)');
 const TABS = [
   ['dashboard',   'dashboard', 'Dashboard'],
+  ['music',       'music',     'YT Music & Cast'],
   ['connections', 'wifi',      'Wi-Fi, Hue & TV'],
   ['settings',    'settings',  'All Settings'],
   ['notes',       'notes',     'Notes'],
@@ -426,6 +513,7 @@ const TABS = [
 
 const PATH_TO_TAB = {
   '/': 'dashboard',
+  '/music': 'music',
   '/connections': 'connections',
   '/settings': 'settings',
   '/notes': 'notes',
@@ -587,6 +675,73 @@ function renderDashboard() {
             </div>
           `).join('')}
         </div>
+      </div>
+    </div>
+  `;
+}
+
+function renderMusic() {
+  const m = S.music || {};
+  return `
+    <div class="grid">
+      <div class="card">
+        <h2><span>${mi('music',20,'#ef4444')} YouTube Music Account</span></h2>
+        <div class="sub">${m.loggedIn
+          ? `Signed in as <b style="color:var(--ok)">${esc(m.account)}</b> — Home feed, Liked Music, Playlists &amp; Likes synced.`
+          : 'Paste your <span class="mono">music.youtube.com</span> browser <b>Cookie</b> header (DevTools → Network → <code>browse</code> request) or full <code>browser.json</code>.'}</div>
+        <div style="display:flex;flex-direction:column;gap:8px">
+          <input id="ytm-acct" type="text" placeholder="Account label (e.g. your email)" value="${esc(m.account || '')}" />
+          <textarea id="ytm-cred" placeholder="Paste Cookie header or browser.json here..."></textarea>
+          <div class="btn-group">
+            <button class="btn primary" onclick="api('/api/music/login',{account:document.getElementById('ytm-acct').value,credential:document.getElementById('ytm-cred').value})">Save &amp; Sign In</button>
+            ${m.loggedIn ? `<button class="btn danger" onclick="api('/api/music/logout',{})">Sign Out</button>` : ''}
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2><span>${mi('cast',20,'var(--accent)')} Cast Targets (HEOS • Android TV • Bluetooth)</span></h2>
+        <div class="sub">Active output: <b style="color:var(--text)">${esc(m.activeTargetLabel || 'None')}</b></div>
+        <div class="input-row" style="margin-bottom:8px">
+          <input id="heos-ip" type="text" placeholder="HEOS Soundbar IP (e.g. 192.168.2.50)" value="${esc(m.heosHost || '')}" />
+          <button class="btn sm" onclick="api('/api/music/heos/discover',{})">Discover</button>
+          <button class="btn primary sm" onclick="api('/api/music/heos/connect',{host:document.getElementById('heos-ip').value})">Connect</button>
+        </div>
+        <div class="btn-group" style="margin-bottom:10px">
+          ${(m.heosPlayers || []).map(p => `<button class="chip ${m.activeTarget==='heos'&&m.heosPid===p.pid?'active':''}" onclick="api('/api/music/target',{target:'heos',device_id:'${p.pid}'})">${mi('speaker',15)} ${esc(p.name)}</button>`).join('')}
+        </div>
+        <div class="row">
+          <label>Android TV / Google Cast</label>
+          <button class="btn sm" onclick="api('/api/music/cast/discover',{})">Scan Cast</button>
+        </div>
+        <div class="btn-group" style="margin:6px 0 10px">
+          ${(m.castDevices || []).map(c => `<button class="chip ${m.activeTarget==='cast'&&m.activeCastName===c.name?'active':''}" onclick="api('/api/music/target',{target:'cast',device_id:'${esc(c.name)}'})">${mi('tv',15)} ${esc(c.name)}</button>`).join('') || '<span class="sub" style="margin:0">Click Scan Cast to find your Android TV</span>'}
+        </div>
+        <div class="row">
+          <label>Bluetooth Speakers (Pi Zero W)</label>
+          <button class="btn sm" onclick="api('/api/music/bt/scan',{})">Scan BT</button>
+        </div>
+        <div class="btn-group" style="margin:6px 0 10px">
+          ${(m.btDevices || []).map(b => `<button class="chip ${m.activeTarget==='bluetooth'&&m.btMac===b.mac?'active':''}" onclick="api('/api/music/bt/connect',{mac:'${esc(b.mac)}'})">${mi('headphones',15)} ${esc(b.name)}</button>`).join('') || '<span class="sub" style="margin:0">Click Scan BT to pair a speaker</span>'}
+        </div>
+        <div class="row">
+          <label>Cast Volume (${m.volume || 40}%)</label>
+          <input style="max-width:200px" type="range" min="0" max="100" value="${m.volume || 40}" onchange="api('/api/music/volume',{level:Number(this.value)})" />
+        </div>
+      </div>
+
+      <div class="card" style="grid-column: 1 / -1;">
+        <h2><span>${mi('search',20,'var(--accent)')} Search &amp; Cast Track</span></h2>
+        <div class="input-row" style="margin-bottom:10px">
+          <input id="ytm-q" type="text" placeholder="Search song, artist, or album..." onkeydown="if(event.key==='Enter') api('/api/music/search',{query:this.value})" />
+          <button class="btn primary" onclick="api('/api/music/search',{query:document.getElementById('ytm-q').value})">Search</button>
+        </div>
+        ${(m.tracks || []).map(t => `
+          <div class="list-item">
+            <div><b>${esc(t.title)}</b> <span class="sub" style="margin-left:6px">${esc(t.artist)} ${t.duration ? '• ' + esc(t.duration) : ''}</span></div>
+            <button class="btn primary sm" onclick="api('/api/music/play',{track_id:'${esc(t.id)}'})">${mi('cast',15)} Cast</button>
+          </div>
+        `).join('')}
       </div>
     </div>
   `;
@@ -780,7 +935,7 @@ function renderSettings() {
         </div>
         <div class="row">
           <label>Default Start Tab</label>
-          <div class="btn-group">${[[0,'home','Home'],[1,'lightbulb','Lights'],[2,'tv','TV'],[3,'settings','Setup']].map(([v,ic,l]) => `<button class="chip ${c.defaultTab===v?'active':''}" onclick="setSetting('ui','default_tab',${v})">${mi(ic,16)} ${l}</button>`).join('')}</div>
+          <div class="btn-group">${[[0,'home','Home'],[1,'lightbulb','Lights'],[2,'tv','TV'],[3,'music','Music']].map(([v,ic,l]) => `<button class="chip ${c.defaultTab===v?'active':''}" onclick="setSetting('ui','default_tab',${v})">${mi(ic,16)} ${l}</button>`).join('')}</div>
         </div>
         <div class="row"><label>Daily Cloud Wallpaper</label>${sw('ui','daily_wallpaper',c.dailyWallpaper)}</div>
         <div class="row"><label>24-Hour Clock</label>${sw('ui','clock_24h',c.clock24h)}</div>
@@ -893,6 +1048,7 @@ function render() {
   renderTop();
   const v = document.getElementById('view');
   if (activeTab === 'dashboard')        v.innerHTML = renderDashboard();
+  else if (activeTab === 'music')       v.innerHTML = renderMusic();
   else if (activeTab === 'connections') v.innerHTML = renderConnections();
   else if (activeTab === 'settings')    v.innerHTML = renderSettings();
   else if (activeTab === 'notes')       v.innerHTML = renderNotes();

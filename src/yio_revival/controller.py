@@ -19,6 +19,7 @@ from yio_revival.backends.local_services import (
 )
 from yio_revival.backends.tv_client import AndroidTvRemoteV2Client, BaseTvClient, MockTvClient
 from yio_revival.backends.web_portal import WebPortalServer
+from yio_revival.backends.ytmusic_cast import YouTubeMusicCastService
 from yio_revival.config import WEATHER_CITIES, AppConfig
 from yio_revival.hw.yio_hardware import BaseHardware, ButtonEvent, create_hardware
 from yio_revival.models import BatteryState, describe_tv_app
@@ -80,6 +81,21 @@ class RemoteCore:
         )
         self.wifi = WifiService(mock=mock_hw)
         self.notes = NotesStore(config_path.parent / "notes.json")
+        self.music = YouTubeMusicCastService(
+            config_dir=config_path.parent,
+            active_target=config.music.active_target,
+            cast_name=config.music.cast_name,
+            heos_host=config.music.heos_host,
+            heos_pid=config.music.heos_pid,
+            heos_name=config.music.heos_name,
+            bt_mac=config.music.bt_mac,
+            bt_name=config.music.bt_name,
+            mock=mock_hue and mock_tv,
+        )
+        self._rev_lights = 1
+        self._rev_rooms = 1
+        self._rev_notes = 1
+        self._rev_music = 1
         self.web_portal = WebPortalServer(self)
         self.sys_info: dict[str, Any] = read_system_telemetry()
 
@@ -98,12 +114,26 @@ class RemoteCore:
         self.hw.on_battery = self._on_battery_update
         self.hw.on_proximity_wake = self._on_proximity_wake
         self.hw.on_ambient_light = self._on_ambient_light
-        self.hue.on_state_changed = self._notify_ui
+        self.hue.on_state_changed = self._on_hue_changed
         self.tv.on_state_changed = self._notify_ui
-        self.notes.on_changed = self._notify_ui
+        self.notes.on_changed = self._on_notes_changed
+        self.music.on_state_changed = self._on_music_changed
 
     def set_ui_callback(self, cb) -> None:
         self._ui_notify_cb = cb
+
+    def _on_hue_changed(self) -> None:
+        self._rev_lights += 1
+        self._rev_rooms += 1
+        self._notify_ui()
+
+    def _on_notes_changed(self) -> None:
+        self._rev_notes += 1
+        self._notify_ui()
+
+    def _on_music_changed(self) -> None:
+        self._rev_music += 1
+        self._notify_ui()
 
     def _notify_ui(self) -> None:
         if self._ui_notify_cb:
@@ -121,7 +151,7 @@ class RemoteCore:
 
     async def _async_start(self) -> None:
         self.hw.start(self._loop)
-        tasks = [self.hue.start(), self.tv.start(), self.weather.refresh(), self.wifi.scan()]
+        tasks = [self.hue.start(), self.tv.start(), self.music.start(), self.weather.refresh(), self.wifi.scan()]
         if self.config.ui.daily_wallpaper:
             tasks.append(self.wallpaper.refresh(day_offset=0))
         if self.enable_web_portal:
@@ -151,7 +181,7 @@ class RemoteCore:
             t.cancel()
         if pending:
             await asyncio.gather(*pending, return_exceptions=True)
-        await asyncio.gather(self.hue.stop(), self.tv.stop(), self.web_portal.stop())
+        await asyncio.gather(self.hue.stop(), self.tv.stop(), self.music.stop(), self.web_portal.stop())
 
     def submit(self, coro) -> None:
         if self._loop.is_running():
@@ -327,6 +357,24 @@ class RemoteCore:
         if custom and self._execute_mapped_action(custom):
             return
 
+        # 1.5) Active YouTube Music playback: physical Volume / Play / Skip control the active cast speaker!
+        if self.music.play_state in ("play", "pause") and not ev.is_long:
+            if ev.name == "VOLUME_UP":
+                self.submit(self.music.set_volume(self.music.volume + 5))
+                return
+            if ev.name == "VOLUME_DOWN":
+                self.submit(self.music.set_volume(self.music.volume - 5))
+                return
+            if ev.name == "BOTTOM_LEFT":
+                self.submit(self.music.play_pause())
+                return
+            if ev.name == "DPAD_RIGHT":
+                self.submit(self.music.next_track())
+                return
+            if ev.name == "DPAD_LEFT":
+                self.submit(self.music.prev_track())
+                return
+
         # 2) Context-aware mode: when TV is in Standby, repurpose Vol / D-pad to control Hue lights
         if self.config.hardware.context_aware_buttons and not self.tv.state.power_on and not ev.is_long:
             room = self._primary_room()
@@ -452,7 +500,7 @@ class RemoteCore:
                     self.weather.longitude = lon
                     self.submit(self.weather.refresh())
             elif key == "default_tab":
-                self.config.ui.default_tab = max(0, min(3, int(value)))
+                self.config.ui.default_tab = max(0, min(4, int(value)))
             elif key == "daily_wallpaper" and bool(value):
                 self.submit(self.wallpaper.refresh(day_offset=0))
 
@@ -590,6 +638,20 @@ class RemoteCore:
     def media_action(self, action: str) -> None:
         self.touch_activity()
         self.hw.haptic("click")
+        if self.music.play_state in ("play", "pause"):
+            if action == "play_pause":
+                self.submit(self.music.play_pause())
+            elif action == "stop":
+                self.submit(self.music.stop_playback())
+            elif action == "next":
+                self.submit(self.music.next_track())
+            elif action == "prev":
+                self.submit(self.music.prev_track())
+            elif action == "vol_up":
+                self.submit(self.music.set_volume(self.music.volume + 5))
+            elif action == "vol_down":
+                self.submit(self.music.set_volume(self.music.volume - 5))
+            return
         tv_map = {
             "play_pause": "MEDIA_PLAY_PAUSE",
             "stop": "HOME",
@@ -602,6 +664,20 @@ class RemoteCore:
             self.submit(self.tv.send_key(tv_map[action]))
 
     def _active_media_snapshot(self) -> dict[str, Any]:
+        cur = self.music.current_track()
+        if self.music.play_state in ("play", "pause") and cur:
+            return {
+                "active": True,
+                "kind": "music",
+                "title": cur["title"],
+                "subtitle": f"{cur['artist']} • {self.music.active_target_label()}",
+                "source": "YouTube Music",
+                "playing": self.music.play_state == "play",
+                "volume": self.music.volume,
+                "accentHex": cur.get("accent", "#ef4444"),
+                "icon": "music",
+                "artworkUrl": cur.get("localThumb") or cur.get("thumb") or "",
+            }
         app_info = describe_tv_app(self.tv.state.current_app)
         if self.tv.state.power_on and self.tv.state.current_app not in ("", "Home", "Standby", "Settings"):
             return {
@@ -643,6 +719,11 @@ class RemoteCore:
             "hueConnected": self.hue.connected,
             "hueBridgeIp": self.hue.bridge_ip or self.config.hue.bridge_ip,
             "lightsOnCount": lights_on_count,
+            "lightsRev": self._rev_lights,
+            "roomsRev": self._rev_rooms,
+            "notesRev": self._rev_notes,
+            "musicRev": self._rev_music,
+            "music": self.music.as_dict(),
             "lights": [
                 {
                     "id": lt.id,
@@ -737,19 +818,33 @@ class RemoteCore:
 
 def build_qt_bridge(core: RemoteCore):
     """Wrap RemoteCore in a PyQt5 QObject with Signals/Slots for QML."""
-    from PyQt5.QtCore import QObject, pyqtProperty, pyqtSignal, pyqtSlot
+    from PyQt5.QtCore import QObject, QTimer, pyqtProperty, pyqtSignal, pyqtSlot
 
     class QtBridge(QObject):
         stateChanged = pyqtSignal()
+        _scheduleFlush = pyqtSignal()
         pairingMessage = pyqtSignal(str)
 
         def __init__(self, backend: RemoteCore) -> None:
             super().__init__()
             self._core = backend
             self._cached_state = self._core.snapshot()
+            # Coalesce rapid backend bursts (e.g., Hue SSE / slider drags) into 60ms UI ticks
+            self._flush_timer = QTimer(self)
+            self._flush_timer.setSingleShot(True)
+            self._flush_timer.setInterval(60)
+            self._flush_timer.timeout.connect(self._flush_now)
+            self._scheduleFlush.connect(self._arm_flush)
             self._core.set_ui_callback(self._on_backend_changed)
 
         def _on_backend_changed(self) -> None:
+            self._scheduleFlush.emit()
+
+        def _arm_flush(self) -> None:
+            if not self._flush_timer.isActive():
+                self._flush_timer.start()
+
+        def _flush_now(self) -> None:
             self._cached_state = self._core.snapshot()
             self.stateChanged.emit()
 
@@ -881,6 +976,105 @@ def build_qt_bridge(core: RemoteCore):
             self._core.touch_activity()
             self._core.hw.haptic("click")
             self._core.notes.clear_done()
+
+        # --- YouTube Music & Multi-Target Cast ---
+        @pyqtSlot()
+        def musicLoadHome(self) -> None:
+            self._core.touch_activity()
+            self._core.submit(self._core.music.load_home())
+
+        @pyqtSlot()
+        def musicLoadLibrary(self) -> None:
+            self._core.touch_activity()
+            self._core.submit(self._core.music.load_library())
+
+        @pyqtSlot(str, str)
+        def musicOpenPlaylist(self, playlist_id: str, title: str) -> None:
+            self._core.touch_activity()
+            self._core.hw.haptic("click")
+            self._core.submit(self._core.music.open_playlist(playlist_id, title))
+
+        @pyqtSlot(str, str)
+        def musicSearch(self, query: str, filter_type: str) -> None:
+            self._core.touch_activity()
+            self._core.submit(self._core.music.search(query, filter_type))
+
+        @pyqtSlot(str)
+        def musicPlayTrack(self, video_id: str) -> None:
+            self._core.touch_activity()
+            self._core.hw.haptic("bump")
+            self._core.submit(self._core.music.play_track_by_id(video_id))
+
+        @pyqtSlot(str)
+        def musicPlayNext(self, video_id: str) -> None:
+            self._core.touch_activity()
+            self._core.hw.haptic("click")
+            self._core.submit(self._core.music.play_next(video_id))
+
+        @pyqtSlot(str)
+        def musicAddQueue(self, video_id: str) -> None:
+            self._core.touch_activity()
+            self._core.hw.haptic("click")
+            self._core.submit(self._core.music.add_to_queue(video_id))
+
+        @pyqtSlot(str)
+        def musicStartRadio(self, video_id: str) -> None:
+            self._core.touch_activity()
+            self._core.hw.haptic("bump")
+            self._core.submit(self._core.music.start_radio(video_id))
+
+        @pyqtSlot(str)
+        def musicToggleLike(self, video_id: str) -> None:
+            self._core.touch_activity()
+            self._core.hw.haptic("click")
+            self._core.submit(self._core.music.toggle_like(video_id))
+
+        @pyqtSlot(int)
+        def musicJumpQueue(self, idx: int) -> None:
+            self._core.touch_activity()
+            self._core.hw.haptic("click")
+            self._core.submit(self._core.music.jump_queue(idx))
+
+        @pyqtSlot()
+        def musicToggleShuffle(self) -> None:
+            self._core.touch_activity()
+            self._core.hw.haptic("click")
+            self._core.music.toggle_shuffle()
+
+        @pyqtSlot()
+        def musicCycleRepeat(self) -> None:
+            self._core.touch_activity()
+            self._core.hw.haptic("click")
+            self._core.music.cycle_repeat()
+
+        @pyqtSlot(int)
+        def musicSetVolume(self, level: int) -> None:
+            self._core.touch_activity()
+            self._core.submit(self._core.music.set_volume(level))
+
+        @pyqtSlot(str, str)
+        def musicSelectTarget(self, target_kind: str, device_id: str) -> None:
+            self._core.touch_activity()
+            self._core.hw.haptic("click")
+            self._core.config.music.active_target = target_kind
+            if target_kind == "cast" and device_id:
+                self._core.config.music.cast_name = device_id
+            elif target_kind == "bluetooth" and device_id:
+                self._core.config.music.bt_mac = device_id
+            self._core.config.save(self._core.config_path)
+            self._core.submit(self._core.music.select_target(target_kind, device_id))
+
+        @pyqtSlot()
+        def musicDiscoverAll(self) -> None:
+            self._core.touch_activity()
+            async def _all():
+                await asyncio.gather(
+                    self._core.music.discover_cast(),
+                    self._core.music.discover_heos(),
+                    self._core.music.scan_bluetooth(),
+                    return_exceptions=True,
+                )
+            self._core.submit(_all())
 
         @pyqtSlot()
         def refreshSysInfo(self) -> None:

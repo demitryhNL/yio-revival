@@ -412,8 +412,10 @@ class YioPiHardware(BaseHardware):
             pass
 
     def _read_pressed_buttons(self) -> set[str]:
-        a = self.bus.read_reg8(ADDR_MCP_BUTTONS, MCP_GPIOA)
-        b = self.bus.read_reg8(ADDR_MCP_BUTTONS, MCP_GPIOB)
+        # Single 2-byte sequential I2C read (GPIOA + GPIOB) halves bit-banged i2c-gpio CPU load
+        ab = self.bus.read_reg16_le(ADDR_MCP_BUTTONS, MCP_GPIOA)
+        a = ab & 0xFF
+        b = (ab >> 8) & 0xFF
         pressed: set[str] = set()
         for mask, name in BUTTONS_PORT_A.items():
             if not (a & mask):

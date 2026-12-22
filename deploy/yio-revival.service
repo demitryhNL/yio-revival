@@ -6,7 +6,9 @@ Wants=network-online.target
 [Service]
 Type=simple
 User=root
+Nice=-5
 WorkingDirectory=/opt/yio/revival
+Environment=PYTHONOPTIMIZE=1
 Environment=QT_QPA_PLATFORM=linuxfb:fb=/dev/fb0
 Environment=QT_QUICK_BACKEND=software
 Environment=QSG_RENDER_LOOP=basic
@@ -14,6 +16,8 @@ Environment=QT_QPA_FB_DISABLE_INPUT=1
 Environment=QT_QPA_GENERIC_PLUGINS=evdevtouch:/dev/input/event0:rotate=90:invertx
 Environment=QT_QPA_EVDEV_TOUCHSCREEN_PARAMETERS=/dev/input/event0:rotate=90:invertx
 Environment=QT_QUICK_CONTROLS_STYLE=Default
+Environment=XDG_CACHE_HOME=/var/cache/yio-revival
+ExecStartPre=-/usr/sbin/iw dev wlan0 set power_save off
 ExecStart=/opt/yio/revival/.venv/bin/yio-revival
 Restart=on-failure
 RestartSec=3

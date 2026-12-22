@@ -195,6 +195,30 @@ class TestRemoteCoreIntegration(unittest.TestCase):
                 self.assertEqual(core.snapshot()["lightsOnCount"], 0)
                 core.reset_button_map()
                 self.assertEqual(core.config.hardware.button_map, {})
+
+                # YouTube Music + Multi-Target Cast (HEOS -> Cast -> Bluetooth)
+                first_vid = snap["music"]["tracks"][0]["id"]
+                core.submit(core.music.play_track_by_id(first_vid))
+                time.sleep(0.1)
+                msnap = core.snapshot()
+                self.assertEqual(msnap["music"]["playState"], "play")
+                self.assertTrue(msnap["media"]["active"])
+                self.assertEqual(msnap["media"]["kind"], "music")
+                # Physical volume button controls active cast speaker while music is playing
+                prev_vol = msnap["music"]["volume"]
+                core._on_button_event(ButtonEvent("VOLUME_UP", is_long=False))
+                time.sleep(0.08)
+                self.assertEqual(core.snapshot()["music"]["volume"], prev_vol + 5)
+                # Switch target to Android TV Cast and Bluetooth seamlessly
+                core.submit(core.music.select_target("cast", "Living Room TV"))
+                time.sleep(0.08)
+                self.assertEqual(core.snapshot()["music"]["activeTarget"], "cast")
+                core.submit(core.music.select_target("bluetooth", "AA:BB:CC:11:22:33"))
+                time.sleep(0.08)
+                self.assertEqual(core.snapshot()["music"]["activeTarget"], "bluetooth")
+                core.submit(core.music.stop_playback())
+                time.sleep(0.08)
+                self.assertEqual(core.snapshot()["music"]["playState"], "stop")
             finally:
                 core.stop()
 
