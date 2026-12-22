@@ -11,7 +11,7 @@ Window {
     color: "#111318"
     title: "YIO Remote v1"
 
-    property int currentTab: 0 // 0=Lights, 1=TV, 2=Apps, 3=Setup
+    property int currentTab: 0 // 0=Home, 1=Lights, 2=TV, 3=Apps, 4=Setup
     // Single cached snapshot from Python (avoids 78x PyQt5 dict->QVariantMap copies per signal)
     property var ui: bridge.state || ({})
     property var cachedLights: []
@@ -45,7 +45,8 @@ Window {
     Component.onCompleted: {
         root.syncCachedLists()
         if (root.ui && root.ui.settings && root.ui.settings.defaultTab !== undefined) {
-            root.currentTab = root.ui.settings.defaultTab
+            var dt = root.ui.settings.defaultTab
+            root.currentTab = (dt >= 0 && dt <= 4) ? dt : 0
         }
     }
     property string settingsSection: "network" // network | display | buttons | style | system
@@ -429,7 +430,7 @@ Window {
                                 onClicked: {
                                     bridge.haptic("click")
                                     root.requestedAppTool = "afval"
-                                    root.currentTab = 4
+                                    root.currentTab = 3
                                 }
                             }
                         }
@@ -472,7 +473,7 @@ Window {
                                 onClicked: {
                                     bridge.haptic("click")
                                     root.requestedAppTool = "energy"
-                                    root.currentTab = 4
+                                    root.currentTab = 3
                                 }
                             }
                         }
@@ -502,7 +503,7 @@ Window {
                                     color: (root.ui.media && root.ui.media.accentHex) ? root.ui.media.accentHex : "#ef4444"
                                     MaterialIcon {
                                         anchors.centerIn: parent
-                                        name: (root.ui.media && root.ui.media.kind === "music") ? "music" : "tv"
+                                        name: (root.ui.media && root.ui.media.icon) || "tv"
                                         size: 24; color: "#ffffff"
                                     }
                                 }
@@ -619,7 +620,7 @@ Window {
                             Button {
                                 text: "Open Setup to Pair Hue"
                                 Layout.alignment: Qt.AlignHCenter
-                                onClicked: root.currentTab = 5
+                                onClicked: root.currentTab = 4
                             }
                         }
                     }
@@ -1153,28 +1154,13 @@ Window {
             }
 
             // -----------------------------------------------------------------
-            // TAB 3: YOUTUBE MUSIC (Lazy-loaded via Loader for instant Pi Zero W boot)
-            // -----------------------------------------------------------------
-            Loader {
-                id: musicTabLoader
-                anchors.fill: parent
-                visible: root.currentTab === 3
-                active: root.currentTab === 3 || item !== null
-                source: "MusicTab.qml"
-                onLoaded: {
-                    item.ui = Qt.binding(function() { return root.ui })
-                    item.accentColor = Qt.binding(function() { return root.accentColor })
-                }
-            }
-
-            // -----------------------------------------------------------------
-            // TAB 4: APPS & UTILITIES (Guest Wi-Fi QR, Energy/P1, Afvalkalender)
+            // TAB 3: APPS & UTILITIES (Guest Wi-Fi QR, Energy/P1, Afvalkalender)
             // -----------------------------------------------------------------
             Loader {
                 id: appsTabLoader
                 anchors.fill: parent
-                visible: root.currentTab === 4
-                active: root.currentTab === 4 || item !== null
+                visible: root.currentTab === 3
+                active: root.currentTab === 3 || item !== null
                 source: "AppsTab.qml"
                 onLoaded: {
                     item.ui = Qt.binding(function() { return root.ui })
@@ -1198,12 +1184,12 @@ Window {
             }
 
             // -----------------------------------------------------------------
-            // TAB 5: SETUP & PAIRING (Wi-Fi + Hue + Android TV + Settings)
+            // TAB 4: SETUP & PAIRING (Wi-Fi + Hue + Android TV + Settings)
             // -----------------------------------------------------------------
             Flickable {
                 anchors.fill: parent
                 anchors.margins: 16
-                visible: root.currentTab === 5
+                visible: root.currentTab === 4
                 contentWidth: width
                 contentHeight: setupCol.implicitHeight + 92
                 boundsBehavior: Flickable.StopAtBounds
@@ -1473,100 +1459,6 @@ Window {
                                         onClicked: {
                                             bridge.updateSetting("household", "p1_host", p1IpField.text)
                                             bridge.refreshHousehold()
-                                        }
-                                    }
-                                }
-                            }
-                        }
-
-                        // HEOS Soundbar, Google Cast & Bluetooth Speakers Card
-                        Rectangle {
-                            Layout.fillWidth: true
-                            Layout.preferredHeight: castCardCol.implicitHeight + 28
-                            radius: 22
-                            color: "#1c202a"
-                            border.color: "#2a2f3d"
-
-                            ColumnLayout {
-                                id: castCardCol
-                                anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top
-                                anchors.margins: 14
-                                spacing: 8
-                                RowLayout {
-                                    Layout.fillWidth: true
-                                    MaterialIcon { name: "cast"; size: 20; color: root.accentColor }
-                                    Text { text: "HEOS, Cast & Bluetooth"; color: "#ffffff"; font.pixelSize: 16; font.weight: Font.DemiBold }
-                                }
-                                Text {
-                                    text: "Active output: " + ((root.ui.music && root.ui.music.activeTargetLabel) || "None")
-                                    color: "#94a3b8"
-                                    font.pixelSize: 12
-                                    elide: Text.ElideRight
-                                    Layout.fillWidth: true
-                                }
-                                TextField {
-                                    id: heosIpField
-                                    Layout.fillWidth: true
-                                    placeholderText: "HEOS Soundbar IP (e.g. 192.168.2.50)"
-                                    text: (root.ui.music && root.ui.music.heosHost) || ""
-                                    color: "#ffffff"
-                                    background: Rectangle { radius: 12; color: "#12151c"; border.color: "#2e3545" }
-                                }
-                                RowLayout {
-                                    Layout.fillWidth: true
-                                    spacing: 8
-                                    Button { Layout.fillWidth: true; text: "Find HEOS"; onClicked: bridge.musicDiscoverHeos() }
-                                    Button { Layout.fillWidth: true; text: "Connect"; onClicked: bridge.musicConnectHeos(heosIpField.text) }
-                                    Button { Layout.fillWidth: true; text: "Scan All"; onClicked: bridge.musicDiscoverAll() }
-                                }
-                                Flow {
-                                    Layout.fillWidth: true
-                                    spacing: 6
-                                    visible: ((root.ui.music && root.ui.music.heosPlayers) || []).length > 0
-                                    Repeater {
-                                        model: (root.ui.music && root.ui.music.heosPlayers) || []
-                                        delegate: Rectangle {
-                                            height: 30; radius: 10
-                                            width: hpLbl.implicitWidth + 18
-                                            property bool active: root.ui.music && root.ui.music.activeTarget === "heos" && String(root.ui.music.heosPid) === String(modelData.pid)
-                                            color: active ? root.accentColor : "#12151c"
-                                            border.color: active ? root.accentColor : "#2e3545"
-                                            Text { id: hpLbl; anchors.centerIn: parent; text: "HEOS: " + modelData.name; color: active ? "#0b0e14" : "#cbd5e1"; font.pixelSize: 11; font.weight: Font.DemiBold }
-                                            MouseArea { anchors.fill: parent; onClicked: bridge.musicSelectTarget("heos", String(modelData.pid)) }
-                                        }
-                                    }
-                                }
-                                Flow {
-                                    Layout.fillWidth: true
-                                    spacing: 6
-                                    visible: ((root.ui.music && root.ui.music.castDevices) || []).length > 0
-                                    Repeater {
-                                        model: (root.ui.music && root.ui.music.castDevices) || []
-                                        delegate: Rectangle {
-                                            height: 30; radius: 10
-                                            width: cdLbl.implicitWidth + 18
-                                            property bool active: root.ui.music && root.ui.music.activeTarget === "cast" && root.ui.music.activeCastName === modelData.name
-                                            color: active ? root.accentColor : "#12151c"
-                                            border.color: active ? root.accentColor : "#2e3545"
-                                            Text { id: cdLbl; anchors.centerIn: parent; text: "Cast: " + modelData.name; color: active ? "#0b0e14" : "#cbd5e1"; font.pixelSize: 11; font.weight: Font.DemiBold }
-                                            MouseArea { anchors.fill: parent; onClicked: bridge.musicSelectTarget("cast", modelData.name) }
-                                        }
-                                    }
-                                }
-                                Flow {
-                                    Layout.fillWidth: true
-                                    spacing: 6
-                                    visible: ((root.ui.music && root.ui.music.btDevices) || []).length > 0
-                                    Repeater {
-                                        model: (root.ui.music && root.ui.music.btDevices) || []
-                                        delegate: Rectangle {
-                                            height: 30; radius: 10
-                                            width: btLbl.implicitWidth + 18
-                                            property bool active: root.ui.music && root.ui.music.activeTarget === "bluetooth" && root.ui.music.btMac === modelData.mac
-                                            color: active ? root.accentColor : "#12151c"
-                                            border.color: active ? root.accentColor : "#2e3545"
-                                            Text { id: btLbl; anchors.centerIn: parent; text: "BT: " + modelData.name; color: active ? "#0b0e14" : "#cbd5e1"; font.pixelSize: 11; font.weight: Font.DemiBold }
-                                            MouseArea { anchors.fill: parent; onClicked: bridge.musicSelectTarget("bluetooth", modelData.mac) }
                                         }
                                     }
                                 }
@@ -2077,7 +1969,7 @@ Window {
                                             { idx: 0, lbl: "Home",   ico: "home" },
                                             { idx: 1, lbl: "Lights", ico: "lightbulb" },
                                             { idx: 2, lbl: "TV",     ico: "tv" },
-                                            { idx: 3, lbl: "Music",  ico: "music" }
+                                            { idx: 3, lbl: "Apps",   ico: "apps" }
                                         ]
                                         delegate: Rectangle {
                                             Layout.fillWidth: true; Layout.preferredHeight: 34; radius: 10
@@ -2723,9 +2615,8 @@ Window {
                         { idx: 0, icon: "home",      label: "Home" },
                         { idx: 1, icon: "lightbulb", label: "Lights" },
                         { idx: 2, icon: "tv",        label: "TV" },
-                        { idx: 3, icon: "music",     label: "YouTube Music" },
-                        { idx: 4, icon: "apps",      label: "Apps & Tools" },
-                        { idx: 5, icon: "settings",  label: "Setup" }
+                        { idx: 3, icon: "apps",      label: "Apps & Tools" },
+                        { idx: 4, icon: "settings",  label: "Setup" }
                     ]
                     delegate: Rectangle {
                         Layout.fillWidth: true
@@ -2767,7 +2658,7 @@ Window {
                                 root.showNotesModal = false
                                 root.remapButtonId = ""
                                 touchKeyboard.userHidden = true
-                                if (modelData.idx === 4 && appsTabLoader.item) {
+                                if (modelData.idx === 3 && appsTabLoader.item) {
                                     appsTabLoader.item.activeTool = ""
                                 }
                                 root.currentTab = modelData.idx
@@ -3301,7 +3192,7 @@ Window {
         }
     }
 
-    // Global Slide-Up / Hideable QWERTY Touch Keyboard (works in Notes, YT Music, Wi-Fi, Setup)
+    // Global Slide-Up / Hideable QWERTY Touch Keyboard (works in Notes, Wi-Fi, Setup)
     TouchKeyboard {
         id: touchKeyboard
         anchors.fill: parent

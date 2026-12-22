@@ -2,7 +2,7 @@ import QtQuick 2.15
 import QtQuick.Layouts 1.15
 
 // Reusable slide-up / hideable QWERTY on-screen keyboard for YIO Remote v1 (480x800).
-// Works automatically with any focused TextField/TextInput across Notes, YT Music, Wi-Fi, and Setup.
+// Works automatically with any focused TextField/TextInput across Notes, Wi-Fi, and Setup.
 Item {
     id: kbRoot
 

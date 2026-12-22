@@ -65,9 +65,7 @@ sudo apt-get install -y \
   python3-zeroconf \
   python3-pip \
   python3-setuptools \
-  python3-venv \
-  mpv \
-  bluez
+  python3-venv
 
 echo "[3/6] Copying yio-revival into $APP_DIR and tuning Pi Zero W cache/swappiness..."
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -76,10 +74,10 @@ sudo cp -r "$SCRIPT_DIR/src" "$SCRIPT_DIR/pyproject.toml" "$APP_DIR/"
 echo "vm.swappiness=10" | sudo tee /etc/sysctl.d/99-yio-perf.conf >/dev/null
 sudo sysctl -w vm.swappiness=10 >/dev/null 2>&1 || true
 
-echo "[4/6] Creating virtualenv inheriting system PyQt5 + installing androidtvremote2, yt-dlp, ytmusicapi, pychromecast..."
+echo "[4/6] Creating virtualenv inheriting system PyQt5 + installing androidtvremote2..."
 sudo python3 -m venv --system-site-packages "$APP_DIR/.venv"
 sudo "$APP_DIR/.venv/bin/pip" install --no-cache-dir --upgrade pip setuptools wheel
-sudo "$APP_DIR/.venv/bin/pip" install --no-cache-dir --extra-index-url https://www.piwheels.org/simple androidtvremote2 yt-dlp ytmusicapi pychromecast
+sudo "$APP_DIR/.venv/bin/pip" install --no-cache-dir --extra-index-url https://www.piwheels.org/simple androidtvremote2
 sudo "$APP_DIR/.venv/bin/pip" install --no-deps --no-build-isolation -e "$APP_DIR"
 
 echo "[5/6] Enabling persistent i2c-dev module..."
