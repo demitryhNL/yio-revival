@@ -949,8 +949,8 @@ function renderSettings() {
         </div>
         <div class="row"><label>Proximity Hand-Wave Wake</label>${sw('hardware','proximity_wake',c.proximityWake)}</div>
         <div class="row"><label>Keep Awake on YIO Dock</label>${sw('hardware','keep_awake_on_dock',c.keepAwakeOnDock)}</div>
-        <div class="row"><label>Auto Dock StandBy Clock</label>${sw('hardware','dock_standby_clock',c.dockStandbyClock)}</div>
-        <div class="row"><label>Always-On Clock (On Battery)</label>${sw('hardware','always_on_clock',c.alwaysOnClock)}</div>
+        <div class="row"><label>Always-On Display<div class="sub" style="margin:0">Show moving clock when idle on battery</div></label>${sw('hardware','always_on_clock',c.alwaysOnClock)}</div>
+        <div class="row"><label>Always-On Display in Dock<div class="sub" style="margin:0">Show moving clock when idle in charger dock</div></label>${sw('hardware','dock_standby_clock',c.dockStandbyClock)}</div>
         <div class="row">
           <label>Low Battery Alert</label>
           <div class="btn-group">${[10,15,20].map(v => `<button class="chip ${c.lowBatteryPct===v?'active':''}" onclick="setSetting('hardware','low_battery_pct',${v})">${v}%</button>`).join('')}</div>
@@ -1026,7 +1026,11 @@ function renderSettings() {
           <div class="input-row">
             <input id="gw-ssid" type="text" placeholder="Guest Wi-Fi SSID (blank = current Wi-Fi)" value="${esc(c.guestWifiSsid || '')}" />
             <input id="gw-pwd" type="text" placeholder="Guest Wi-Fi Password" value="${esc(c.guestWifiPassword || '')}" />
-            <button class="btn primary sm" onclick="api('/api/settings',{updates:[{section:'household',key:'guest_wifi_ssid',value:document.getElementById('gw-ssid').value},{section:'household',key:'guest_wifi_password',value:document.getElementById('gw-pwd').value}]}).then(()=>toast('Saved Guest Wi-Fi QR'))">Save QR</button>
+            <select id="gw-sec" style="background:#0c0f15;color:var(--text);border:1px solid var(--border);border-radius:10px;padding:6px 8px;font-size:12px">
+              <option value="WPA" ${(c.guestWifiSecurity || 'WPA') === 'WPA' ? 'selected' : ''}>WPA</option>
+              <option value="nopass" ${c.guestWifiSecurity === 'nopass' ? 'selected' : ''}>Open</option>
+            </select>
+            <button class="btn primary sm" onclick="api('/api/settings',{updates:[{section:'household',key:'guest_wifi_ssid',value:document.getElementById('gw-ssid').value},{section:'household',key:'guest_wifi_password',value:document.getElementById('gw-pwd').value},{section:'household',key:'guest_wifi_security',value:document.getElementById('gw-sec').value}]}).then(()=>toast('Saved Guest Wi-Fi QR'))">Save QR</button>
           </div>
         </div>
       </div>

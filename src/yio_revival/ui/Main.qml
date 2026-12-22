@@ -69,6 +69,56 @@ Window {
     property string requestedAppTool: ""
     property string selectedWifiSsid: ""
     property string wifiPassword: ""
+    property string remapButtonId: ""
+    property string remapButtonLabel: ""
+    property string remapPressType: "short"
+    readonly property var physicalButtons: [
+        { id: "DPAD_UP",      label: "D-Pad Up" },
+        { id: "DPAD_DOWN",    label: "D-Pad Down" },
+        { id: "DPAD_LEFT",    label: "D-Pad Left" },
+        { id: "DPAD_RIGHT",   label: "D-Pad Right" },
+        { id: "DPAD_MIDDLE",  label: "D-Pad Center" },
+        { id: "TOP_LEFT",     label: "Top Left (Back)" },
+        { id: "TOP_RIGHT",    label: "Top Right (Home)" },
+        { id: "VOLUME_UP",    label: "Volume Up" },
+        { id: "VOLUME_DOWN",  label: "Volume Down" },
+        { id: "CHANNEL_UP",   label: "Channel / Dim Up" },
+        { id: "CHANNEL_DOWN", label: "Channel / Dim Down" },
+        { id: "BOTTOM_LEFT",  label: "Bottom Left (Play)" },
+        { id: "BOTTOM_RIGHT", label: "Bottom Right (Mute)" }
+    ]
+    function formatButtonAction(spec) {
+        if (!spec || spec.length === 0) return "Default"
+        if (spec.indexOf("macro:") === 0) return "Macro: " + spec.slice(6)
+        if (spec.indexOf("tv:") === 0) return "TV: " + spec.slice(3)
+        if (spec.indexOf("light_toggle:") === 0) {
+            var lid = spec.slice(13)
+            for (var i = 0; i < cachedLights.length; i++) {
+                if (cachedLights[i].id === lid) return "Light: " + cachedLights[i].name
+            }
+            return "Toggle Light"
+        }
+        if (spec.indexOf("room_toggle:") === 0 || spec.indexOf("room_dim_up:") === 0 || spec.indexOf("room_dim_down:") === 0) {
+            var parts = spec.split(":")
+            var rid = parts[1] || ""
+            var prefix = parts[0] === "room_toggle" ? "Room: " : (parts[0] === "room_dim_up" ? "Dim+: " : "Dim-: ")
+            for (var j = 0; j < cachedRooms.length; j++) {
+                if (cachedRooms[j].groupedLightId === rid) return prefix + cachedRooms[j].name
+            }
+            return prefix + "Room"
+        }
+        if (spec.indexOf("scene:") === 0) {
+            var sid = spec.slice(6)
+            for (var r = 0; r < cachedRooms.length; r++) {
+                var scs = cachedRooms[r].scenes || []
+                for (var s = 0; s < scs.length; s++) {
+                    if (scs[s].id === sid) return "Scene: " + scs[s].name
+                }
+            }
+            return "Hue Scene"
+        }
+        return spec
+    }
     property string clockText: Qt.formatTime(new Date(), (cfg && cfg.clock24h === false) ? "h:mm AP" : "HH:mm")
     property string dateText: Qt.formatDate(new Date(), "ddd, d MMM")
 
@@ -1155,7 +1205,7 @@ Window {
                 anchors.margins: 16
                 visible: root.currentTab === 5
                 contentWidth: width
-                contentHeight: setupCol.implicitHeight + 24
+                contentHeight: setupCol.implicitHeight + 92
                 boundsBehavior: Flickable.StopAtBounds
 
                 ColumnLayout {
@@ -1379,6 +1429,219 @@ Window {
                             }
                         }
 
+                        // HomeWizard P1 Meter Card
+                        Rectangle {
+                            Layout.fillWidth: true
+                            Layout.preferredHeight: p1CardCol.implicitHeight + 28
+                            radius: 22
+                            color: "#1c202a"
+                            border.color: "#2a2f3d"
+
+                            ColumnLayout {
+                                id: p1CardCol
+                                anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top
+                                anchors.margins: 14
+                                spacing: 8
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    MaterialIcon { name: "electric_meter"; size: 20; color: "#f59e0b" }
+                                    Text { text: "HomeWizard P1 Meter"; color: "#ffffff"; font.pixelSize: 16; font.weight: Font.DemiBold }
+                                    Item { Layout.fillWidth: true }
+                                    Text {
+                                        property bool ok: root.ui.energy && root.ui.energy.p1 && root.ui.energy.p1.connected === true
+                                        text: ok ? "Connected" : "Not set"
+                                        color: ok ? "#34d399" : "#94a3b8"
+                                        font.pixelSize: 12
+                                        font.weight: Font.DemiBold
+                                    }
+                                }
+                                TextField {
+                                    id: p1IpField
+                                    Layout.fillWidth: true
+                                    placeholderText: "P1 Meter IP (e.g. 192.168.2.40)"
+                                    text: root.cfg.p1Host || ""
+                                    color: "#ffffff"
+                                    background: Rectangle { radius: 12; color: "#12151c"; border.color: "#2e3545" }
+                                }
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    spacing: 10
+                                    Button { Layout.fillWidth: true; text: "Discover"; onClicked: bridge.discoverP1() }
+                                    Button {
+                                        Layout.fillWidth: true
+                                        text: "Save P1"
+                                        onClicked: {
+                                            bridge.updateSetting("household", "p1_host", p1IpField.text)
+                                            bridge.refreshHousehold()
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // HEOS Soundbar, Google Cast & Bluetooth Speakers Card
+                        Rectangle {
+                            Layout.fillWidth: true
+                            Layout.preferredHeight: castCardCol.implicitHeight + 28
+                            radius: 22
+                            color: "#1c202a"
+                            border.color: "#2a2f3d"
+
+                            ColumnLayout {
+                                id: castCardCol
+                                anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top
+                                anchors.margins: 14
+                                spacing: 8
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    MaterialIcon { name: "cast"; size: 20; color: root.accentColor }
+                                    Text { text: "HEOS, Cast & Bluetooth"; color: "#ffffff"; font.pixelSize: 16; font.weight: Font.DemiBold }
+                                }
+                                Text {
+                                    text: "Active output: " + ((root.ui.music && root.ui.music.activeTargetLabel) || "None")
+                                    color: "#94a3b8"
+                                    font.pixelSize: 12
+                                    elide: Text.ElideRight
+                                    Layout.fillWidth: true
+                                }
+                                TextField {
+                                    id: heosIpField
+                                    Layout.fillWidth: true
+                                    placeholderText: "HEOS Soundbar IP (e.g. 192.168.2.50)"
+                                    text: (root.ui.music && root.ui.music.heosHost) || ""
+                                    color: "#ffffff"
+                                    background: Rectangle { radius: 12; color: "#12151c"; border.color: "#2e3545" }
+                                }
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    spacing: 8
+                                    Button { Layout.fillWidth: true; text: "Find HEOS"; onClicked: bridge.musicDiscoverHeos() }
+                                    Button { Layout.fillWidth: true; text: "Connect"; onClicked: bridge.musicConnectHeos(heosIpField.text) }
+                                    Button { Layout.fillWidth: true; text: "Scan All"; onClicked: bridge.musicDiscoverAll() }
+                                }
+                                Flow {
+                                    Layout.fillWidth: true
+                                    spacing: 6
+                                    visible: ((root.ui.music && root.ui.music.heosPlayers) || []).length > 0
+                                    Repeater {
+                                        model: (root.ui.music && root.ui.music.heosPlayers) || []
+                                        delegate: Rectangle {
+                                            height: 30; radius: 10
+                                            width: hpLbl.implicitWidth + 18
+                                            property bool active: root.ui.music && root.ui.music.activeTarget === "heos" && String(root.ui.music.heosPid) === String(modelData.pid)
+                                            color: active ? root.accentColor : "#12151c"
+                                            border.color: active ? root.accentColor : "#2e3545"
+                                            Text { id: hpLbl; anchors.centerIn: parent; text: "HEOS: " + modelData.name; color: active ? "#0b0e14" : "#cbd5e1"; font.pixelSize: 11; font.weight: Font.DemiBold }
+                                            MouseArea { anchors.fill: parent; onClicked: bridge.musicSelectTarget("heos", String(modelData.pid)) }
+                                        }
+                                    }
+                                }
+                                Flow {
+                                    Layout.fillWidth: true
+                                    spacing: 6
+                                    visible: ((root.ui.music && root.ui.music.castDevices) || []).length > 0
+                                    Repeater {
+                                        model: (root.ui.music && root.ui.music.castDevices) || []
+                                        delegate: Rectangle {
+                                            height: 30; radius: 10
+                                            width: cdLbl.implicitWidth + 18
+                                            property bool active: root.ui.music && root.ui.music.activeTarget === "cast" && root.ui.music.activeCastName === modelData.name
+                                            color: active ? root.accentColor : "#12151c"
+                                            border.color: active ? root.accentColor : "#2e3545"
+                                            Text { id: cdLbl; anchors.centerIn: parent; text: "Cast: " + modelData.name; color: active ? "#0b0e14" : "#cbd5e1"; font.pixelSize: 11; font.weight: Font.DemiBold }
+                                            MouseArea { anchors.fill: parent; onClicked: bridge.musicSelectTarget("cast", modelData.name) }
+                                        }
+                                    }
+                                }
+                                Flow {
+                                    Layout.fillWidth: true
+                                    spacing: 6
+                                    visible: ((root.ui.music && root.ui.music.btDevices) || []).length > 0
+                                    Repeater {
+                                        model: (root.ui.music && root.ui.music.btDevices) || []
+                                        delegate: Rectangle {
+                                            height: 30; radius: 10
+                                            width: btLbl.implicitWidth + 18
+                                            property bool active: root.ui.music && root.ui.music.activeTarget === "bluetooth" && root.ui.music.btMac === modelData.mac
+                                            color: active ? root.accentColor : "#12151c"
+                                            border.color: active ? root.accentColor : "#2e3545"
+                                            Text { id: btLbl; anchors.centerIn: parent; text: "BT: " + modelData.name; color: active ? "#0b0e14" : "#cbd5e1"; font.pixelSize: 11; font.weight: Font.DemiBold }
+                                            MouseArea { anchors.fill: parent; onClicked: bridge.musicSelectTarget("bluetooth", modelData.mac) }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // Guest Wi-Fi QR Code Configuration Card
+                        Rectangle {
+                            Layout.fillWidth: true
+                            Layout.preferredHeight: gwCardCol.implicitHeight + 28
+                            radius: 22
+                            color: "#1c202a"
+                            border.color: "#2a2f3d"
+
+                            ColumnLayout {
+                                id: gwCardCol
+                                anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top
+                                anchors.margins: 14
+                                spacing: 8
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    MaterialIcon { name: "qr_code"; size: 20; color: "#34d399" }
+                                    Text { text: "Guest Wi-Fi QR Code"; color: "#ffffff"; font.pixelSize: 16; font.weight: Font.DemiBold }
+                                }
+                                Text {
+                                    text: "Shown in Apps & Tools. Leave SSID blank to share current Wi-Fi."
+                                    color: "#8891a2"
+                                    font.pixelSize: 11
+                                    wrapMode: Text.WordWrap
+                                    Layout.fillWidth: true
+                                }
+                                TextField {
+                                    id: gwSsidField
+                                    Layout.fillWidth: true
+                                    placeholderText: "Guest SSID (blank = current Wi-Fi)"
+                                    text: root.cfg.guestWifiSsid || ""
+                                    color: "#ffffff"
+                                    background: Rectangle { radius: 12; color: "#12151c"; border.color: "#2e3545" }
+                                }
+                                TextField {
+                                    id: gwPwdField
+                                    Layout.fillWidth: true
+                                    placeholderText: "Guest Wi-Fi Password"
+                                    text: root.cfg.guestWifiPassword || ""
+                                    color: "#ffffff"
+                                    background: Rectangle { radius: 12; color: "#12151c"; border.color: "#2e3545" }
+                                }
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    spacing: 8
+                                    Repeater {
+                                        model: [
+                                            { val: "WPA",    lbl: "WPA / WPA2" },
+                                            { val: "nopass", lbl: "Open" }
+                                        ]
+                                        delegate: Rectangle {
+                                            Layout.fillWidth: true; Layout.preferredHeight: 34; radius: 10
+                                            property bool active: (root.cfg.guestWifiSecurity || "WPA") === modelData.val
+                                            color: active ? root.accentColor : "#12151c"
+                                            border.color: active ? root.accentColor : "#2e3545"
+                                            Text { anchors.centerIn: parent; text: modelData.lbl; color: active ? "#0b0e14" : "#cbd5e1"; font.pixelSize: 12; font.weight: Font.DemiBold }
+                                            MouseArea { anchors.fill: parent; onClicked: bridge.updateSetting("household", "guest_wifi_security", modelData.val) }
+                                        }
+                                    }
+                                    Button {
+                                        text: "Save QR"
+                                        onClicked: {
+                                            bridge.updateSetting("household", "guest_wifi_ssid", gwSsidField.text)
+                                            bridge.updateSetting("household", "guest_wifi_password", gwPwdField.text)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
                     }
 
                     // =========================================================
@@ -1391,13 +1654,14 @@ Window {
 
                         Rectangle {
                             Layout.fillWidth: true
-                            Layout.preferredHeight: 236
+                            Layout.preferredHeight: dispCardCol.implicitHeight + 28
                             radius: 22
                             color: "#1c202a"
                             border.color: "#2a2f3d"
 
                             ColumnLayout {
-                                anchors.fill: parent
+                                id: dispCardCol
+                                anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top
                                 anchors.margins: 14
                                 spacing: 10
                                 Text { text: "Sharp 3.5\" Display & Backlight"; color: "#ffffff"; font.pixelSize: 16; font.weight: Font.DemiBold }
@@ -1449,16 +1713,43 @@ Window {
 
                         Rectangle {
                             Layout.fillWidth: true
-                            Layout.preferredHeight: 230
+                            Layout.preferredHeight: sensorsCardCol.implicitHeight + 28
                             radius: 22
                             color: "#1c202a"
                             border.color: "#2a2f3d"
 
                             ColumnLayout {
-                                anchors.fill: parent
+                                id: sensorsCardCol
+                                anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top
                                 anchors.margins: 14
-                                spacing: 8
-                                Text { text: "Sensors, Dock & Battery"; color: "#ffffff"; font.pixelSize: 16; font.weight: Font.DemiBold }
+                                spacing: 10
+                                Text { text: "Always-On Display, Sensors & Battery"; color: "#ffffff"; font.pixelSize: 16; font.weight: Font.DemiBold }
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    ColumnLayout {
+                                        spacing: 1
+                                        Text { text: "Always-On Display"; color: "#e2e8f0"; font.pixelSize: 14; font.weight: Font.Medium }
+                                        Text { text: "Show moving clock when idle on battery"; color: "#8891a2"; font.pixelSize: 11 }
+                                    }
+                                    Item { Layout.fillWidth: true }
+                                    Switch {
+                                        checked: root.cfg.alwaysOnClock !== false
+                                        onToggled: bridge.updateSetting("hardware", "always_on_clock", checked)
+                                    }
+                                }
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    ColumnLayout {
+                                        spacing: 1
+                                        Text { text: "Always-On Display in Dock"; color: "#e2e8f0"; font.pixelSize: 14; font.weight: Font.Medium }
+                                        Text { text: "Show moving clock when idle in charger dock"; color: "#8891a2"; font.pixelSize: 11 }
+                                    }
+                                    Item { Layout.fillWidth: true }
+                                    Switch {
+                                        checked: root.cfg.dockStandbyClock !== false
+                                        onToggled: bridge.updateSetting("hardware", "dock_standby_clock", checked)
+                                    }
+                                }
                                 RowLayout {
                                     Layout.fillWidth: true
                                     Text { text: "Proximity Hand-Wave Wake"; color: "#e2e8f0"; font.pixelSize: 14 }
@@ -1475,24 +1766,6 @@ Window {
                                     Switch {
                                         checked: root.cfg.keepAwakeOnDock !== false
                                         onToggled: bridge.updateSetting("hardware", "keep_awake_on_dock", checked)
-                                    }
-                                }
-                                RowLayout {
-                                    Layout.fillWidth: true
-                                    Text { text: "Auto Dock StandBy Clock"; color: "#e2e8f0"; font.pixelSize: 14 }
-                                    Item { Layout.fillWidth: true }
-                                    Switch {
-                                        checked: root.cfg.dockStandbyClock !== false
-                                        onToggled: bridge.updateSetting("hardware", "dock_standby_clock", checked)
-                                    }
-                                }
-                                RowLayout {
-                                    Layout.fillWidth: true
-                                    Text { text: "Always-On Clock (On Battery)"; color: "#e2e8f0"; font.pixelSize: 14 }
-                                    Item { Layout.fillWidth: true }
-                                    Switch {
-                                        checked: root.cfg.alwaysOnClock !== false
-                                        onToggled: bridge.updateSetting("hardware", "always_on_clock", checked)
                                     }
                                 }
                                 RowLayout {
@@ -1526,13 +1799,14 @@ Window {
 
                         Rectangle {
                             Layout.fillWidth: true
-                            Layout.preferredHeight: 196
+                            Layout.preferredHeight: hapticsCardCol.implicitHeight + 28
                             radius: 22
                             color: "#1c202a"
                             border.color: "#2a2f3d"
 
                             ColumnLayout {
-                                anchors.fill: parent
+                                id: hapticsCardCol
+                                anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top
                                 anchors.margins: 14
                                 spacing: 10
                                 RowLayout {
@@ -1574,16 +1848,17 @@ Window {
 
                         Rectangle {
                             Layout.fillWidth: true
-                            Layout.preferredHeight: 244
+                            Layout.preferredHeight: btnMapCardCol.implicitHeight + 28
                             radius: 22
                             color: "#1c202a"
                             border.color: "#2a2f3d"
 
                             ColumnLayout {
-                                anchors.fill: parent
+                                id: btnMapCardCol
+                                anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top
                                 anchors.margins: 14
                                 spacing: 10
-                                Text { text: "Physical Button Mapping"; color: "#ffffff"; font.pixelSize: 16; font.weight: Font.DemiBold }
+                                Text { text: "Physical Button Behavior"; color: "#ffffff"; font.pixelSize: 16; font.weight: Font.DemiBold }
 
                                 Text { text: "LONG-PRESS THRESHOLD"; color: "#8891a2"; font.pixelSize: 11; font.letterSpacing: 0.8 }
                                 RowLayout {
@@ -1655,10 +1930,110 @@ Window {
                                 }
                             }
                         }
+
+                        // Visual Button Remapper (All 13 Physical Buttons)
+                        Rectangle {
+                            Layout.fillWidth: true
+                            Layout.preferredHeight: remapCardCol.implicitHeight + 28
+                            radius: 22
+                            color: "#1c202a"
+                            border.color: "#2a2f3d"
+
+                            ColumnLayout {
+                                id: remapCardCol
+                                anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top
+                                anchors.margins: 14
+                                spacing: 8
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    Text { text: "Remap All 13 Buttons"; color: "#ffffff"; font.pixelSize: 16; font.weight: Font.DemiBold }
+                                    Item { Layout.fillWidth: true }
+                                    Button { text: "Reset All"; onClicked: bridge.resetButtonMap() }
+                                }
+                                Text {
+                                    text: "Tap Short or Long to assign any Hue light, room, scene, macro, or TV key."
+                                    color: "#8891a2"
+                                    font.pixelSize: 11
+                                    wrapMode: Text.WordWrap
+                                    Layout.fillWidth: true
+                                }
+                                Repeater {
+                                    model: root.physicalButtons
+                                    delegate: Rectangle {
+                                        Layout.fillWidth: true
+                                        Layout.preferredHeight: 62
+                                        radius: 14
+                                        color: "#12151c"
+                                        border.color: "#262c3a"
+                                        property var curMap: (root.cfg.buttonMap && root.cfg.buttonMap[modelData.id]) ? root.cfg.buttonMap[modelData.id] : ({})
+                                        property string shortAct: curMap.short || ""
+                                        property string longAct: curMap.long || ""
+
+                                        ColumnLayout {
+                                            anchors.fill: parent
+                                            anchors.margins: 8
+                                            spacing: 4
+                                            Text {
+                                                text: modelData.label
+                                                color: "#f1f5f9"
+                                                font.pixelSize: 12
+                                                font.weight: Font.DemiBold
+                                            }
+                                            RowLayout {
+                                                Layout.fillWidth: true
+                                                spacing: 6
+                                                Rectangle {
+                                                    Layout.fillWidth: true; Layout.preferredHeight: 26; radius: 8
+                                                    color: shortAct.length > 0 ? root.hexAlpha(root.accentColor, 0.22) : "#1c202a"
+                                                    border.color: shortAct.length > 0 ? root.accentColor : "#2e3545"
+                                                    Text {
+                                                        anchors.centerIn: parent; width: parent.width - 10
+                                                        elide: Text.ElideRight; horizontalAlignment: Text.AlignHCenter
+                                                        text: "Short: " + root.formatButtonAction(shortAct)
+                                                        color: shortAct.length > 0 ? "#ffffff" : "#94a3b8"
+                                                        font.pixelSize: 11
+                                                    }
+                                                    MouseArea {
+                                                        anchors.fill: parent
+                                                        onClicked: {
+                                                            bridge.haptic("click")
+                                                            root.remapButtonId = modelData.id
+                                                            root.remapButtonLabel = modelData.label
+                                                            root.remapPressType = "short"
+                                                        }
+                                                    }
+                                                }
+                                                Rectangle {
+                                                    Layout.fillWidth: true; Layout.preferredHeight: 26; radius: 8
+                                                    color: longAct.length > 0 ? root.hexAlpha(root.accentColor, 0.22) : "#1c202a"
+                                                    border.color: longAct.length > 0 ? root.accentColor : "#2e3545"
+                                                    Text {
+                                                        anchors.centerIn: parent; width: parent.width - 10
+                                                        elide: Text.ElideRight; horizontalAlignment: Text.AlignHCenter
+                                                        text: "Long: " + root.formatButtonAction(longAct)
+                                                        color: longAct.length > 0 ? "#ffffff" : "#94a3b8"
+                                                        font.pixelSize: 11
+                                                    }
+                                                    MouseArea {
+                                                        anchors.fill: parent
+                                                        onClicked: {
+                                                            bridge.haptic("click")
+                                                            root.remapButtonId = modelData.id
+                                                            root.remapButtonLabel = modelData.label
+                                                            root.remapPressType = "long"
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
 
                     // =========================================================
-                    // SECTION 4: APPEARANCE, CLOCK & WEATHER LOCATION
+                    // SECTION 4: APPEARANCE, CLOCK, WEATHER & AFVALKALENDER
                     // =========================================================
                     ColumnLayout {
                         Layout.fillWidth: true
@@ -1667,13 +2042,14 @@ Window {
 
                         Rectangle {
                             Layout.fillWidth: true
-                            Layout.preferredHeight: 292
+                            Layout.preferredHeight: styleCardCol.implicitHeight + 28
                             radius: 22
                             color: "#1c202a"
                             border.color: "#2a2f3d"
 
                             ColumnLayout {
-                                anchors.fill: parent
+                                id: styleCardCol
+                                anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top
                                 anchors.margins: 14
                                 spacing: 10
                                 Text { text: "Appearance & Units"; color: "#ffffff"; font.pixelSize: 16; font.weight: Font.DemiBold }
@@ -1759,13 +2135,14 @@ Window {
 
                         Rectangle {
                             Layout.fillWidth: true
-                            Layout.preferredHeight: 102
+                            Layout.preferredHeight: weatherLocCol.implicitHeight + 28
                             radius: 22
                             color: "#1c202a"
                             border.color: "#2a2f3d"
 
                             ColumnLayout {
-                                anchors.fill: parent
+                                id: weatherLocCol
+                                anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top
                                 anchors.margins: 14
                                 spacing: 10
                                 Text { text: "Weather Location (Open-Meteo)"; color: "#ffffff"; font.pixelSize: 16; font.weight: Font.DemiBold }
@@ -1788,10 +2165,60 @@ Window {
                                 }
                             }
                         }
+
+                        // Afvalkalender (Oude IJsselstreek) Address Card
+                        Rectangle {
+                            Layout.fillWidth: true
+                            Layout.preferredHeight: afvalCfgCol.implicitHeight + 28
+                            radius: 22
+                            color: "#1c202a"
+                            border.color: "#2a2f3d"
+
+                            ColumnLayout {
+                                id: afvalCfgCol
+                                anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top
+                                anchors.margins: 14
+                                spacing: 8
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    MaterialIcon { name: "recycling"; size: 20; color: "#34d399" }
+                                    Text { text: "Afvalkalender (Oude IJsselstreek)"; color: "#ffffff"; font.pixelSize: 15; font.weight: Font.DemiBold }
+                                }
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    spacing: 8
+                                    TextField {
+                                        id: afvalPcField
+                                        Layout.fillWidth: true
+                                        placeholderText: "Postcode (7064GM)"
+                                        text: root.cfg.afvalPostcode || "7064GM"
+                                        color: "#ffffff"
+                                        background: Rectangle { radius: 12; color: "#12151c"; border.color: "#2e3545" }
+                                    }
+                                    TextField {
+                                        id: afvalHnField
+                                        Layout.preferredWidth: 100
+                                        placeholderText: "Nr (13A)"
+                                        text: root.cfg.afvalHouseNumber || "13A"
+                                        color: "#ffffff"
+                                        background: Rectangle { radius: 12; color: "#12151c"; border.color: "#2e3545" }
+                                    }
+                                }
+                                Button {
+                                    Layout.fillWidth: true
+                                    text: "Save & Sync Afvalkalender"
+                                    onClicked: {
+                                        bridge.updateSetting("household", "afval_postcode", afvalPcField.text)
+                                        bridge.updateSetting("household", "afval_house_number", afvalHnField.text)
+                                        bridge.refreshHousehold()
+                                    }
+                                }
+                            }
+                        }
                     }
 
                     // =========================================================
-                    // SECTION 5: SYSTEM, SERVICES & MAINTENANCE
+                    // SECTION 5: SYSTEM, CALIBRATION & MAINTENANCE
                     // =========================================================
                     ColumnLayout {
                         Layout.fillWidth: true
@@ -1800,24 +2227,22 @@ Window {
 
                         Rectangle {
                             Layout.fillWidth: true
-                            Layout.preferredHeight: 168
+                            Layout.preferredHeight: sysInfoCardCol.implicitHeight + 28
                             radius: 22
                             color: "#1c202a"
                             border.color: "#2a2f3d"
 
                             ColumnLayout {
-                                anchors.fill: parent
+                                id: sysInfoCardCol
+                                anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top
                                 anchors.margins: 14
                                 spacing: 8
                                 Text { text: "Local Services & Hardware"; color: "#ffffff"; font.pixelSize: 16; font.weight: Font.DemiBold }
-                                RowLayout {
-                                    Layout.fillWidth: true
-                                    Text { text: "Web Management Portal (:8080)"; color: "#e2e8f0"; font.pixelSize: 14 }
-                                    Item { Layout.fillWidth: true }
-                                    Switch {
-                                        checked: root.cfg.notesWebEditor !== false
-                                        onToggled: bridge.updateSetting("ui", "notes_web_editor", checked)
-                                    }
+                                Text {
+                                    text: "Web Portal: http://" + ((root.ui.sysInfo && root.ui.sysInfo.ipAddr) || "127.0.0.1") + ":8080"
+                                    color: root.accentColor
+                                    font.pixelSize: 13
+                                    font.weight: Font.DemiBold
                                 }
                                 Text {
                                     text: "BQ27441: " + root.ui.batteryPct + "% • " + root.ui.batteryVoltageMv + " mV • " + root.ui.batteryMa + " mA • SoH " + root.ui.batterySohPct + "%"
@@ -1825,22 +2250,72 @@ Window {
                                     font.pixelSize: 12
                                 }
                                 Text {
-                                    text: "Pi Zero W: " + ((root.ui.sysInfo && root.ui.sysInfo.ipAddr) || "127.0.0.1") + " • " + (root.ui.isMockHw ? "Desktop Mock" : "YIO PCB")
+                                    text: "Pi Zero W: " + ((root.ui.sysInfo && root.ui.sysInfo.ipAddr) || "127.0.0.1")
+                                        + " • " + (root.ui.isMockHw ? "Desktop Mock" : "YIO PCB")
+                                        + ((root.ui.sysInfo && root.ui.sysInfo.cpuTempC) ? (" • " + root.ui.sysInfo.cpuTempC + "°C") : "")
                                     color: "#8891a2"
                                     font.pixelSize: 12
                                 }
                             }
                         }
 
+                        // Touchscreen Calibration Card (Goodix GT9271 evdev)
                         Rectangle {
                             Layout.fillWidth: true
-                            Layout.preferredHeight: 224
+                            Layout.preferredHeight: touchCardCol.implicitHeight + 28
                             radius: 22
                             color: "#1c202a"
                             border.color: "#2a2f3d"
 
                             ColumnLayout {
-                                anchors.fill: parent
+                                id: touchCardCol
+                                anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top
+                                anchors.margins: 14
+                                spacing: 8
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    MaterialIcon { name: "touch"; size: 20; color: root.accentColor }
+                                    Text { text: "Touchscreen Calibration"; color: "#ffffff"; font.pixelSize: 16; font.weight: Font.DemiBold }
+                                }
+                                Text { text: "INPUT DEVICE"; color: "#8891a2"; font.pixelSize: 11; font.letterSpacing: 0.8 }
+                                TextField {
+                                    id: touchDevField
+                                    Layout.fillWidth: true
+                                    placeholderText: "/dev/input/event0"
+                                    text: root.cfg.touchDevice || "/dev/input/event0"
+                                    color: "#ffffff"
+                                    background: Rectangle { radius: 12; color: "#12151c"; border.color: "#2e3545" }
+                                }
+                                Text { text: "EVDEV PARAMETERS (RESTART APP TO APPLY)"; color: "#8891a2"; font.pixelSize: 11; font.letterSpacing: 0.8 }
+                                TextField {
+                                    id: touchParField
+                                    Layout.fillWidth: true
+                                    placeholderText: "rotate=90:invertx"
+                                    text: root.cfg.touchParams || "rotate=90:invertx"
+                                    color: "#ffffff"
+                                    background: Rectangle { radius: 12; color: "#12151c"; border.color: "#2e3545" }
+                                }
+                                Button {
+                                    Layout.fillWidth: true
+                                    text: "Save Touch Config"
+                                    onClicked: {
+                                        bridge.updateSetting("hardware", "touch_device", touchDevField.text)
+                                        bridge.updateSetting("hardware", "touch_params", touchParField.text)
+                                    }
+                                }
+                            }
+                        }
+
+                        Rectangle {
+                            Layout.fillWidth: true
+                            Layout.preferredHeight: maintCardCol.implicitHeight + 28
+                            radius: 22
+                            color: "#1c202a"
+                            border.color: "#2a2f3d"
+
+                            ColumnLayout {
+                                id: maintCardCol
+                                anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top
                                 anchors.margins: 14
                                 spacing: 10
                                 Text { text: "Maintenance & About"; color: "#ffffff"; font.pixelSize: 16; font.weight: Font.DemiBold }
@@ -2192,7 +2667,7 @@ Window {
         color: root.showNavMenu ? "#242a38" : root.accentColor
         border.width: 1
         border.color: root.showNavMenu ? "#475569" : "#ffffff"
-        visible: !dockClockOverlay.visible && !touchKeyboard.isOpen
+        visible: !dockClockOverlay.visible && !touchKeyboard.isOpen && root.remapButtonId === ""
 
         MaterialIcon {
             anchors.centerIn: parent
@@ -2290,11 +2765,228 @@ Window {
                                 root.showPinModal = false
                                 root.showWifiModal = false
                                 root.showNotesModal = false
+                                root.remapButtonId = ""
                                 touchKeyboard.userHidden = true
                                 if (modelData.idx === 4 && appsTabLoader.item) {
                                     appsTabLoader.item.activeTool = ""
                                 }
                                 root.currentTab = modelData.idx
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // =========================================================================
+    // PHYSICAL BUTTON REMAP PICKER OVERLAY (Short / Long Action Selector)
+    // =========================================================================
+    Rectangle {
+        id: btnRemapOverlay
+        anchors.fill: parent
+        color: "#111318"
+        visible: root.remapButtonId !== ""
+        z: 45
+
+        MouseArea { anchors.fill: parent }
+
+        function pickAction(spec) {
+            bridge.setButtonMapping(root.remapButtonId, root.remapPressType, spec)
+            root.remapButtonId = ""
+        }
+
+        property string currentAssigned: {
+            if (!root.remapButtonId) return ""
+            var bm = (root.cfg && root.cfg.buttonMap) ? root.cfg.buttonMap[root.remapButtonId] : null
+            if (!bm) return ""
+            return bm[root.remapPressType] || ""
+        }
+
+        ColumnLayout {
+            anchors.fill: parent
+            anchors.margins: 16
+            spacing: 10
+
+            RowLayout {
+                Layout.fillWidth: true
+                MaterialIcon { name: "gamepad"; size: 22; color: root.accentColor }
+                ColumnLayout {
+                    spacing: 1
+                    Layout.fillWidth: true
+                    Text {
+                        text: root.remapButtonLabel
+                        color: "#ffffff"
+                        font.pixelSize: 18
+                        font.weight: Font.Bold
+                        elide: Text.ElideRight
+                        Layout.fillWidth: true
+                    }
+                    Text {
+                        text: (root.remapPressType === "long" ? "Long Press" : "Short Press") + " Action"
+                        color: "#94a3b8"
+                        font.pixelSize: 12
+                    }
+                }
+                Button { text: "Cancel"; onClicked: root.remapButtonId = "" }
+            }
+
+            Flickable {
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                clip: true
+                contentWidth: width
+                contentHeight: remapPickerCol.implicitHeight + 24
+                boundsBehavior: Flickable.StopAtBounds
+
+                ColumnLayout {
+                    id: remapPickerCol
+                    width: parent.width
+                    spacing: 8
+
+                    // Reset to Default / Context-Aware
+                    Rectangle {
+                        Layout.fillWidth: true; Layout.preferredHeight: 46; radius: 14
+                        property bool sel: btnRemapOverlay.currentAssigned === ""
+                        color: sel ? root.hexAlpha(root.accentColor, 0.25) : "#1c202a"
+                        border.color: sel ? root.accentColor : "#2a2f3d"
+                        Text {
+                            anchors.centerIn: parent
+                            text: "Default / Context-Aware"
+                            color: "#ffffff"; font.pixelSize: 14; font.weight: Font.DemiBold
+                        }
+                        MouseArea { anchors.fill: parent; onClicked: btnRemapOverlay.pickAction("") }
+                    }
+
+                    Text { text: "MACROS"; color: "#8891a2"; font.pixelSize: 11; font.letterSpacing: 0.8; Layout.topMargin: 4 }
+                    GridLayout {
+                        Layout.fillWidth: true; columns: 2; columnSpacing: 8; rowSpacing: 8
+                        Repeater {
+                            model: [
+                                { val: "macro:movie",   lbl: "Movie Mode" },
+                                { val: "macro:bright",  lbl: "Bright All" },
+                                { val: "macro:relax",   lbl: "Relax" },
+                                { val: "macro:all_off", lbl: "All Off" }
+                            ]
+                            delegate: Rectangle {
+                                Layout.fillWidth: true; Layout.preferredHeight: 42; radius: 12
+                                property bool sel: btnRemapOverlay.currentAssigned === modelData.val
+                                color: sel ? root.accentColor : "#1c202a"
+                                border.color: sel ? root.accentColor : "#2a2f3d"
+                                Text { anchors.centerIn: parent; text: modelData.lbl; color: sel ? "#0b0e14" : "#e2e8f0"; font.pixelSize: 13; font.weight: Font.DemiBold }
+                                MouseArea { anchors.fill: parent; onClicked: btnRemapOverlay.pickAction(modelData.val) }
+                            }
+                        }
+                    }
+
+                    Text { text: "INDIVIDUAL HUE LIGHTS"; color: "#8891a2"; font.pixelSize: 11; font.letterSpacing: 0.8; Layout.topMargin: 4; visible: root.cachedLights.length > 0 }
+                    Repeater {
+                        model: root.cachedLights
+                        delegate: Rectangle {
+                            Layout.fillWidth: true; Layout.preferredHeight: 42; radius: 12
+                            property string spec: "light_toggle:" + modelData.id
+                            property bool sel: btnRemapOverlay.currentAssigned === spec
+                            color: sel ? root.accentColor : "#1c202a"
+                            border.color: sel ? root.accentColor : "#2a2f3d"
+                            Text {
+                                anchors.verticalCenter: parent.verticalCenter
+                                anchors.left: parent.left; anchors.right: parent.right; anchors.margins: 12
+                                elide: Text.ElideRight
+                                text: "Toggle: " + modelData.name + (modelData.roomName ? (" (" + modelData.roomName + ")") : "")
+                                color: sel ? "#0b0e14" : "#e2e8f0"; font.pixelSize: 13; font.weight: Font.Medium
+                            }
+                            MouseArea { anchors.fill: parent; onClicked: btnRemapOverlay.pickAction(spec) }
+                        }
+                    }
+
+                    Text { text: "HUE ROOMS"; color: "#8891a2"; font.pixelSize: 11; font.letterSpacing: 0.8; Layout.topMargin: 4; visible: root.cachedRooms.length > 0 }
+                    Repeater {
+                        model: root.cachedRooms
+                        delegate: RowLayout {
+                            id: roomRow
+                            property var roomData: modelData
+                            Layout.fillWidth: true; spacing: 6
+                            Repeater {
+                                model: [
+                                    { kind: "room_toggle:",   lbl: roomRow.roomData.name },
+                                    { kind: "room_dim_up:",   lbl: "Dim+" },
+                                    { kind: "room_dim_down:", lbl: "Dim-" }
+                                ]
+                                delegate: Rectangle {
+                                    Layout.fillWidth: index === 0
+                                    Layout.preferredWidth: index === 0 ? 180 : 66
+                                    Layout.preferredHeight: 38; radius: 12
+                                    property string spec: modelData.kind + roomRow.roomData.groupedLightId
+                                    property bool sel: btnRemapOverlay.currentAssigned === spec
+                                    color: sel ? root.accentColor : "#1c202a"
+                                    border.color: sel ? root.accentColor : "#2a2f3d"
+                                    Text {
+                                        anchors.centerIn: parent; width: parent.width - 10
+                                        elide: Text.ElideRight; horizontalAlignment: Text.AlignHCenter
+                                        text: modelData.lbl
+                                        color: sel ? "#0b0e14" : "#e2e8f0"; font.pixelSize: 12; font.weight: Font.Medium
+                                    }
+                                    MouseArea { anchors.fill: parent; onClicked: btnRemapOverlay.pickAction(spec) }
+                                }
+                            }
+                        }
+                    }
+
+                    Text { text: "HUE SCENES"; color: "#8891a2"; font.pixelSize: 11; font.letterSpacing: 0.8; Layout.topMargin: 4; visible: root.cachedRooms.length > 0 }
+                    Repeater {
+                        model: root.cachedRooms
+                        delegate: ColumnLayout {
+                            id: sceneRoomCol
+                            property var roomData: modelData
+                            Layout.fillWidth: true
+                            spacing: 6
+                            visible: (roomData.scenes || []).length > 0
+                            Repeater {
+                                model: sceneRoomCol.roomData.scenes || []
+                                delegate: Rectangle {
+                                    Layout.fillWidth: true; Layout.preferredHeight: 38; radius: 12
+                                    property string spec: "scene:" + modelData.id
+                                    property bool sel: btnRemapOverlay.currentAssigned === spec
+                                    color: sel ? root.accentColor : "#1c202a"
+                                    border.color: sel ? root.accentColor : "#2a2f3d"
+                                    Text {
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        anchors.left: parent.left; anchors.right: parent.right; anchors.margins: 12
+                                        elide: Text.ElideRight
+                                        text: sceneRoomCol.roomData.name + " — " + modelData.name
+                                        color: sel ? "#0b0e14" : "#e2e8f0"; font.pixelSize: 12; font.weight: Font.Medium
+                                    }
+                                    MouseArea { anchors.fill: parent; onClicked: btnRemapOverlay.pickAction(spec) }
+                                }
+                            }
+                        }
+                    }
+
+                    Text { text: "ANDROID TV KEYS"; color: "#8891a2"; font.pixelSize: 11; font.letterSpacing: 0.8; Layout.topMargin: 4 }
+                    GridLayout {
+                        Layout.fillWidth: true; columns: 3; columnSpacing: 6; rowSpacing: 6
+                        Repeater {
+                            model: [
+                                { val: "tv:POWER",            lbl: "Power" },
+                                { val: "tv:HOME",             lbl: "Home" },
+                                { val: "tv:BACK",             lbl: "Back" },
+                                { val: "tv:MUTE",             lbl: "Mute" },
+                                { val: "tv:VOLUME_UP",        lbl: "Vol +" },
+                                { val: "tv:VOLUME_DOWN",      lbl: "Vol -" },
+                                { val: "tv:MEDIA_PLAY_PAUSE", lbl: "Play/Pause" },
+                                { val: "tv:MEDIA_NEXT",       lbl: "Next" },
+                                { val: "tv:MEDIA_PREVIOUS",   lbl: "Prev" },
+                                { val: "tv:DPAD_UP",          lbl: "Up" },
+                                { val: "tv:DPAD_DOWN",        lbl: "Down" },
+                                { val: "tv:DPAD_CENTER",      lbl: "OK" }
+                            ]
+                            delegate: Rectangle {
+                                Layout.fillWidth: true; Layout.preferredHeight: 38; radius: 10
+                                property bool sel: btnRemapOverlay.currentAssigned === modelData.val
+                                color: sel ? root.accentColor : "#1c202a"
+                                border.color: sel ? root.accentColor : "#2a2f3d"
+                                Text { anchors.centerIn: parent; text: modelData.lbl; color: sel ? "#0b0e14" : "#e2e8f0"; font.pixelSize: 12; font.weight: Font.Medium }
+                                MouseArea { anchors.fill: parent; onClicked: btnRemapOverlay.pickAction(modelData.val) }
                             }
                         }
                     }

@@ -869,6 +869,8 @@ class RemoteCore:
                 "holdMuteAction": self.config.hardware.hold_mute_action,
                 "contextAwareButtons": self.config.hardware.context_aware_buttons,
                 "buttonMap": self.config.hardware.button_map,
+                "touchDevice": self.config.hardware.touch_device,
+                "touchParams": self.config.hardware.touch_params,
                 "accentHex": self.config.ui.accent_hex,
                 "defaultTab": self.config.ui.default_tab,
                 "clock24h": self.config.ui.clock_24h,
@@ -1177,6 +1179,44 @@ def build_qt_bridge(core: RemoteCore):
                     self._core.afval.refresh(),
                     return_exceptions=True,
                 )
+                self._core._notify_ui()
+            self._core.submit(_task())
+
+        @pyqtSlot(str, str, str)
+        def setButtonMapping(self, button: str, press_type: str, action_spec: str) -> None:
+            self._core.hw.haptic("click")
+            self._core.set_button_mapping(button, press_type, action_spec)
+
+        @pyqtSlot()
+        def resetButtonMap(self) -> None:
+            self._core.hw.haptic("click")
+            self._core.reset_button_map()
+
+        @pyqtSlot()
+        def musicDiscoverHeos(self) -> None:
+            self._core.touch_activity()
+            async def _task():
+                ip = await self._core.music.discover_heos()
+                if ip:
+                    self._core.config.music.heos_host = ip
+                    self._core.config.save(self._core.config_path)
+                    self._core.status_message = f"Found HEOS at {ip}"
+                else:
+                    self._core.status_message = "No HEOS found; enter IP"
+                self._core._notify_ui()
+            self._core.submit(_task())
+
+        @pyqtSlot(str)
+        def musicConnectHeos(self, host: str) -> None:
+            self._core.touch_activity()
+            async def _task():
+                ok, msg = await self._core.music.connect_heos(host)
+                if ok:
+                    self._core.config.music.heos_host = host.strip()
+                    self._core.config.music.heos_pid = self._core.music.heos_pid
+                    self._core.config.music.heos_name = self._core.music.heos_name
+                    self._core.config.save(self._core.config_path)
+                self._core.status_message = msg
                 self._core._notify_ui()
             self._core.submit(_task())
 
